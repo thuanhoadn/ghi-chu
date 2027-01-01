@@ -1,0 +1,900 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src 'self' https://api.github.com; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data: blob:; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#0b0e14">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Ghi chú">
+<title>Ghi chú</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23f0b90b'/%3E%3Cpath d='M18 20h28M18 32h28M18 44h18' stroke='%231a1300' stroke-width='5' stroke-linecap='round'/%3E%3C/svg%3E">
+<link rel="apple-touch-icon" href="icon-192.png">
+<!--
+  GHI CHÚ — app ghi chú riêng của Futures Terminal (BFutures). Bản 220.
+  FILE NÀY DO MÁY DỰNG RA (cong-cu/dung-ghi-chu.js) — KHÔNG SỬA TAY. Phần mã ghi chú bên dưới được chép NGUYÊN VĂN từ src/app.html
+  (khối @@GHI-CHU), nên tính năng và định dạng luôn giống mục Ghi chú trong app BN. Vỏ (file này) chỉ có: màu nền, vài lớp CSS cơ bản,
+  ba hàm thay thế tối thiểu (Utils.escapeHtml, Notify, State rỗng) và dòng khởi động.
+  AN TOÀN: trang chỉ được phép gọi https://api.github.com và chính địa chỉ của nó (để hỏi ban.txt xem có bản mới) — dòng Content-Security-Policy ở trên. Chìa khoá ghi chú nằm trong trình duyệt của máy này.
+-->
+<style>
+:root{--bg:#0b0e14;--panel:#131722;--panel2:#171c28;--border:#232838;--border2:#2f3850;--text:#e6e9ef;--muted:#8b93a7;--amber:#f0b90b;--amber-dim:#7a6008;--green:#0ecb81;--red:#f6465d;}
+*{box-sizing:border-box;}
+html,body{height:100%;margin:0;background:var(--bg);color:var(--text);font-family:"Segoe UI",system-ui,-apple-system,Roboto,sans-serif;font-size:13px;overflow:hidden;-webkit-text-size-adjust:100%;}
+input,select,textarea{font-family:inherit;background:var(--panel2);color:var(--text);border:1px solid var(--border);border-radius:6px;}
+input:focus,select:focus{outline:none;border-color:var(--amber);}
+button{font-family:inherit;}
+.btn{background:var(--panel2);border:1px solid var(--border2);color:var(--text);border-radius:6px;cursor:pointer;}
+.btn:disabled{opacity:.45;cursor:default;}
+.btn-primary{background:var(--amber);color:#1a1300;border-color:var(--amber);font-weight:600;}
+.btn-ghost{background:transparent;border-color:var(--border);color:var(--muted);}
+.btn-ghost:hover{color:var(--text);background:var(--panel2);}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;}
+.green{color:var(--green);}.red{color:var(--red);}.amber{color:var(--amber);}.muted{color:var(--muted);}
+::-webkit-scrollbar{width:9px;height:9px;}::-webkit-scrollbar-thumb{background:#2a3146;border-radius:5px;}::-webkit-scrollbar-track{background:transparent;}
+#toastWrap{position:fixed;left:50%;bottom:calc(18px + env(safe-area-inset-bottom));transform:translateX(-50%);z-index:200;display:flex;flex-direction:column;gap:6px;align-items:center;pointer-events:none;max-width:92vw;}
+.toast{background:#1b2130;border:1px solid var(--border2);border-radius:8px;padding:8px 13px;font-size:12.5px;box-shadow:0 8px 24px rgba(0,0,0,.5);}
+.toast.err{border-color:var(--red);color:#ffd6db;}
+#ntWin.nt-alone{padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);}
+#gcVer{font-size:10.5px;color:var(--muted);margin-left:2px;white-space:nowrap;}
+#gcMoi{display:none;font-size:11.5px;padding:2px 8px;border-color:var(--amber);color:var(--amber);white-space:nowrap;}
+noscript{display:block;padding:30px;}
+</style>
+</head>
+<body>
+<div id="toastWrap"></div>
+<noscript>App ghi chú cần bật JavaScript.</noscript>
+<script>
+'use strict';
+window.__GHI_CHU__ = true;
+const GHI_CHU_BAN = '220';
+/* ── phần thay thế tối thiểu cho những thứ mã ghi chú mượn của app BN ── */
+const Utils = {
+  escapeHtml(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;'); },
+  fmt(n, d) { const v = +n; return isFinite(v) ? v.toFixed(d === undefined ? 2 : d) : '—'; }, decimalsOf() { return 2; }
+};
+const Notify = {
+  toast(msg, type) { const w = document.getElementById('toastWrap'), el = document.createElement('div'); el.className = 'toast' + (type === 'error' ? ' err' : ''); el.textContent = String(msg); w.appendChild(el); setTimeout(() => el.remove(), type === 'error' ? 6000 : 3200); },
+  error(msg, err) { this.toast(err && err.message ? msg + ': ' + err.message : msg, 'error'); }
+};
+const State = { positions: [], lastPrices: {}, currentSymbol: '', currentInterval: '', env: '' }; /* chỉ để mã chung không vấp; app ghi chú riêng không có nút chèn bối cảnh giao dịch */
+
+/* @@GHI-CHU:BAT-DAU — (v218) từ dòng này tới dấu @@GHI-CHU:KET-THUC là MÃ DÙNG CHUNG: cong-cu/dung-ghi-chu.js chép NGUYÊN VĂN khối này vào dist/GhiChu.html
+   (app ghi chú riêng, chạy không cần app BN). Sửa tính năng ghi chú = sửa ở đây, cả hai nơi cùng có. Trong khối này chỉ được dùng: Utils.escapeHtml, Notify.toast / error,
+   và (riêng context(), chỉ chạy trong app BN) State / Utils.fmt. Khác nhau giữa hai nơi đi qua cờ Notes.ALONE. */
+/* ═════════════════════════════════════════════════════════════════════════════════════
+   (v205) GHI CHÚ — Notes: sổ ghi chú tự do, LƯU TRÊN GITHUB (kho riêng tư của người dùng, mặc định thuanhoadn/BN_notes) nên máy nào, bản app nào cũng thấy.
+   Mỗi TRANG là một file <tên>.md ở gốc kho (văn bản thường, đọc / sửa được ngay trên github.com). Cửa sổ nổi kéo / đổi cỡ được, không che thao tác giao dịch.
+   CÁCH LƯU
+     • Gõ tới đâu lưu vào trình duyệt tới đó (bfutures_notes — có trong file Sao lưu). Ngừng gõ ~2,5 giây thì đẩy lên GitHub (PUT /repos/<kho>/contents/<trang>.md
+       kèm sha của bản đã biết). Mất mạng / chưa có chìa khoá: giữ trên máy, đánh dấu "chưa đẩy", có mạng thì đẩy.
+     • Mở cửa sổ (và mỗi 60 giây khi cửa sổ đang mở, hoặc bấm ↻): kéo danh sách file ở gốc kho, tải trang nào có sha khác. Cửa sổ ĐÓNG thì không gọi mạng nào.
+     • XUNG ĐỘT (trang bị sửa ở máy khác trong lúc máy này cũng có thay đổi chưa đẩy; GitHub trả 409 / sha trên mạng khác sha đã biết): KHÔNG tự đè bên nào.
+       Trang hiện dải vàng với 3 lựa chọn: dùng bản trên GitHub · giữ bản máy này (ghi đè) · giữ cả hai (bản máy này thành trang "<tên> (máy này)").
+     • Mọi yêu cầu ghi chạy NỐI TIẾP qua một hàng đợi (GitHub báo lỗi nếu tạo / sửa / xoá song song trong cùng kho).
+   CHÌA KHOÁ: fine-grained token của GitHub, chỉ kho ghi chú, quyền Contents: Read and write. Lưu ở bfutures_notes_key trên máy này — KHÔNG nằm trong file Sao lưu,
+     không gửi đi đâu ngoài api.github.com, Trợ lý AI không có công cụ nào đọc được (AI cũng không đọc được nội dung ghi chú). Đây KHÔNG phải chìa khoá của bộ cập nhật
+     (chìa khoá đó chỉ-đọc kho app và nằm trong vỏ PowerShell). Không có chìa khoá thì vẫn ghi được, chỉ lưu trên máy này và cửa sổ nói rõ điều đó.
+   (v210) SOẠN THẢO ĐẦY ĐỦ: thanh công cụ + phím tắt soạn thảo (Ctrl+B / I / S — Ctrl+K vẫn là ô tìm lệnh của app, Tab thụt dòng, Enter nối tiếp danh sách); 3 chế độ Soạn · Song song · Xem
+     (Notes.md: markdown → HTML, mọi chữ escape trước, chỉ liên kết http / https / mailto; ô việc cần làm bấm tích được); tìm trong mọi trang không phân biệt dấu;
+     ghim trang (dòng đầu file <!-- ghim -->, đi theo file sang máy khác); xếp theo tên / mới sửa; mẫu trang; nút Hôm nay; chèn bối cảnh giao dịch (CHỈ ĐỌC State);
+     phóng to cửa sổ, cỡ chữ, tải trang .md. MINDMAP: mô-đun NotesMap ngay bên dưới (trang có dòng đầu <!-- mindmap -->; trang thường xem được dạng sơ đồ).
+   KHÔNG ĐỤNG GIAO DỊCH: chỉ ĐỌC State khi người dùng bấm chèn bối cảnh; không ghi State, không đặt lệnh, không timer nào chạy khi cửa sổ đóng.
+   Giới hạn: một trang tối đa 400.000 ký tự; tên trang không chứa / \ : * ? " < > | và không bắt đầu bằng dấu chấm; chỉ đọc file .md ở GỐC kho.
+   ═════════════════════════════════════════════════════════════════════════════════════ */
+const Notes = {
+  KEY: 'bfutures_notes', KEY_TOKEN: 'bfutures_notes_key', KEY_UI: 'bfutures_notes_ui', API: 'https://api.github.com',
+  DEF_REPO: 'thuanhoadn/BN_notes', PUSH_MS: 2500, PULL_MS: 10000, MAX: 400000, /* (v218) kéo mỗi 10 giây (trước là 60) — danh sách không đổi thì GitHub trả 304, không tính vào hạn mức */
+  ALONE: !!(typeof window !== 'undefined' && window.__GHI_CHU__), /* (v218) true = đang chạy trong app ghi chú riêng (GhiChu.html): toàn màn hình, không có nút chèn bối cảnh giao dịch */
+  _d: null, _q: Promise.resolve(), _timer: null, _poll: null, _net: '', _busy: 0, el: null,
+
+  // ── dữ liệu trên máy ──
+  data() {
+    if (this._d) return this._d; let v = null; try { v = JSON.parse(localStorage.getItem(this.KEY) || 'null'); } catch (e) { v = null; }
+    const d = { repo: this.DEF_REPO, cur: '', pages: {} };
+    if (v && typeof v === 'object') { if (this.repoOk(v.repo)) d.repo = v.repo; if (v.pages && typeof v.pages === 'object') for (const k of Object.keys(v.pages)) { const p = v.pages[k]; if (this.nameOk(k) && p && typeof p.text === 'string') d.pages[k] = { text: p.text.slice(0, this.MAX), sha: typeof p.sha === 'string' ? p.sha : '', dirty: !!p.dirty, at: +p.at || 0, del: !!p.del, conflict: p.conflict && typeof p.conflict.text === 'string' ? { text: p.conflict.text, sha: String(p.conflict.sha || '') } : null }; } d.cur = typeof v.cur === 'string' ? v.cur : ''; }
+    this._d = d; return d;
+  },
+  save() { try { localStorage.setItem(this.KEY, JSON.stringify(this._d)); return true; } catch (e) { this._net = 'Không lưu được vào trình duyệt (hết chỗ?) — hãy chép nội dung ra ngoài'; return false; } },
+  token() { try { return localStorage.getItem(this.KEY_TOKEN) || ''; } catch (e) { return ''; } },
+  setToken(t) { try { if (t) localStorage.setItem(this.KEY_TOKEN, t); else localStorage.removeItem(this.KEY_TOKEN); } catch (e) { /* bỏ qua */ } },
+  repoOk(r) { return typeof r === 'string' && /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]{1,100}$/.test(r); },
+  nameOk(n) { return typeof n === 'string' && n.length >= 1 && n.length <= 80 && n === n.trim() && !/[\/\\:*?"<>|\u0000-\u001f]/.test(n) && n[0] !== '.' && !/\.md$/i.test(n); },
+  names() { const d = this.data(); return Object.keys(d.pages).filter(k => !d.pages[k].del).sort((a, b) => a.localeCompare(b, 'vi')); },
+  cur() { const d = this.data(), n = this.names(); if (!n.includes(d.cur)) d.cur = n[0] || ''; return d.cur; },
+  ui() { let v = null; try { v = JSON.parse(localStorage.getItem(this.KEY_UI) || 'null'); } catch (e) { v = null; } return Object.assign({ open: false, x: null, y: null, w: 780, h: 520, max: false, mode: 'edit', mmode: 'map', sort: 'name', fs: 13.5 }, v && typeof v === 'object' ? v : {}); },
+  saveUi(p) { const u = Object.assign(this.ui(), p); try { localStorage.setItem(this.KEY_UI, JSON.stringify(u)); } catch (e) { /* bỏ qua */ } return u; },
+
+  // ── GitHub ──
+  b64e(s) { const u = new TextEncoder().encode(s); let o = ''; for (let i = 0; i < u.length; i += 0x8000) o += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000)); return btoa(o); },
+  b64d(b) { const s = atob(String(b || '').replace(/\s+/g, '')), u = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i); return new TextDecoder('utf-8').decode(u); },
+  path(name) { return encodeURIComponent(name + '.md'); },
+  async gh(method, path, body, etag) { /* etag (chỉ dùng cho GET danh sách): { v } — gửi If-None-Match; danh sách không đổi → trả { same: true } */
+    const t = this.token(); if (!t) { const e = new Error('chưa có chìa khoá'); e.code = 'nokey'; throw e; }
+    let r; this._busy++;
+    const call = cond => fetch(`${this.API}/repos/${this.data().repo}/contents/${path}`, { method, cache: 'no-store', headers: Object.assign({ Accept: 'application/vnd.github+json', Authorization: 'Bearer ' + t, 'X-GitHub-Api-Version': '2022-11-28' }, body ? { 'Content-Type': 'application/json' } : {}, cond ? { 'If-None-Match': etag.v } : {}), body: body ? JSON.stringify(body) : undefined });
+    try {
+      const cond = !!(etag && etag.v && !this._noEtag);
+      try { r = await call(cond); } catch (e) { if (!cond) throw e; this._noEtag = true; r = await call(false); } /* trình duyệt / mạng không cho gửi If-None-Match: thôi dùng, gọi lại kiểu thường */
+    } catch (e) { const er = new Error('không kết nối được GitHub'); er.code = 'net'; throw er; } finally { this._busy--; }
+    if (etag) { if (r.status === 304) return { same: true }; try { etag.v = (r.ok && r.headers.get('ETag')) || ''; } catch (e) { etag.v = ''; } }
+    let j = null; try { j = await r.json(); } catch (e) { j = null; }
+    if (r.ok) return j;
+    const er = new Error((j && j.message) || ('HTTP ' + r.status)); er.status = r.status;
+    er.code = r.status === 401 ? 'auth' : r.status === 409 ? 'conflict' : r.status === 404 ? 'missing' : r.status === 403 ? 'forbidden' : r.status === 422 ? 'invalid' : 'http'; throw er;
+  },
+  why(e) {
+    if (!e) return ''; const c = e.code;
+    return c === 'nokey' ? 'Chưa nhập chìa khoá — ghi chú chỉ nằm trên máy này' : c === 'net' ? 'Mất mạng — đã giữ trên máy, sẽ đẩy khi có mạng' : c === 'auth' ? 'Chìa khoá sai hoặc đã hết hạn — bấm ⚙ để nhập lại' : c === 'forbidden' ? 'GitHub từ chối (chìa khoá thiếu quyền Contents: Read and write, hoặc gọi quá nhiều)' : c === 'missing' ? 'Không thấy kho hoặc chìa khoá không có quyền với kho này — kiểm tra ở ⚙' : 'GitHub báo lỗi: ' + String(e.message || e).slice(0, 120);
+  },
+  queue(fn) { const run = this._q.then(fn, fn); this._q = run.catch(() => {}); return run; },
+
+  // kéo: danh sách file .md ở gốc kho → tải trang đổi; phát hiện xung đột; trang mới trên máy thì đẩy
+  pull() {
+    return this.queue(async () => {
+      if (!this.token()) { this._net = this.why({ code: 'nokey' }); this.paint(); return false; }
+      const d = this.data(); let list;
+      const tag = this._tag && this._tag.k === d.repo + '|' + this.token().slice(-6) ? this._tag : (this._tag = { k: d.repo + '|' + this.token().slice(-6), v: '' }); let same = false;
+      try { list = await this.gh('GET', '', null, tag); if (list && list.same) { same = true; list = null; } }
+      catch (e) { tag.v = ''; if (e.code === 'missing' && /empty/i.test(e.message)) list = []; else { this._net = this.why(e); this.paint(); return false; } }
+      if (same) { /* (v218) kho không đổi từ lần kéo trước: không tải gì, chỉ đẩy phần còn chờ */
+        const had = this._net; this._net = ''; this._pulledAt = Date.now(); if (had) this.paint(); else this.paintStatus();
+        for (const name of Object.keys(d.pages)) { const p = d.pages[name]; if ((p.dirty || p.del) && !p.conflict) this._push1(name); }
+        return true;
+      }
+      if (!Array.isArray(list)) { this._net = 'GitHub trả lời không đúng dạng'; this.paint(); return false; }
+      const remote = {}; for (const f of list) if (f && f.type === 'file' && /\.md$/i.test(f.name) && this.nameOk(f.name.slice(0, -3))) remote[f.name.slice(0, -3)] = f.sha;
+      for (const name of Object.keys(remote)) {
+        const p = d.pages[name], sha = remote[name];
+        if (p && p.sha === sha) continue;
+        if (p && p.del) continue; /* đang chờ xoá trên GitHub */
+        if (p && p.prev && p.prev === sha && Date.now() - (p.prevAt || 0) < 90000) continue; /* (v218) danh sách của GitHub còn CŨ (vừa ghi xong, máy chủ chưa kịp thấy): sha này chính là bản ta vừa thay — không được lấy bản cũ đè lên chữ mới */
+        let txt; try { const f = await this.gh('GET', this.path(name)); txt = f && typeof f.content === 'string' && f.encoding === 'base64' ? this.b64d(f.content) : null; } catch (e) { this._net = this.why(e); continue; }
+        if (txt === null) continue; /* file lớn hơn 1 MB hoặc dạng lạ — bỏ qua, không đè */
+        if (!p) d.pages[name] = { text: txt, sha, dirty: false, at: Date.now(), del: false, conflict: null };
+        else if (!p.dirty || p.text === txt) { p.text = txt; p.sha = sha; p.dirty = false; p.conflict = null; p.at = Date.now(); if (name === d.cur) this._reload = true; }
+        else p.conflict = { text: txt, sha };
+      }
+      for (const name of Object.keys(d.pages)) { const p = d.pages[name]; if (!(name in remote) && p.sha && !p.dirty && !p.del) delete d.pages[name]; else if (!(name in remote) && p.sha && (p.dirty || p.del)) { p.sha = ''; if (p.del) delete d.pages[name]; } } /* đã bị xoá ở máy khác: chưa sửa gì → bỏ theo; đang sửa dở → giữ lại như trang mới */
+      this.save(); this._net = ''; this._pulledAt = Date.now(); this.paint();
+      for (const name of Object.keys(d.pages)) { const p = d.pages[name]; if ((p.dirty || p.del) && !p.conflict) this._push1(name); }
+      return true;
+    });
+  },
+  _push1(name) {
+    return this.queue(async () => {
+      const d = this.data(), p = d.pages[name]; if (!p || p.conflict || !(p.dirty || p.del)) return true;
+      if (!this.token()) { this._net = this.why({ code: 'nokey' }); this.paint(); return false; }
+      const sent = p.text;
+      try {
+        if (p.del) { if (p.sha) await this.gh('DELETE', this.path(name), { message: 'Xoá trang ' + name, sha: p.sha }); delete d.pages[name]; if (this._tag) this._tag.v = ''; }
+        else { const old = p.sha, r = await this.gh('PUT', this.path(name), Object.assign({ message: (p.sha ? 'Sửa ' : 'Thêm ') + name, content: this.b64e(sent) }, p.sha ? { sha: p.sha } : {})); p.sha = (r && r.content && r.content.sha) || p.sha; if (old && old !== p.sha) { p.prev = old; p.prevAt = Date.now(); } if (this._tag) this._tag.v = ''; if (p.text === sent) p.dirty = false; p.at = Date.now(); }
+        this._net = ''; this._pushedAt = Date.now();
+      } catch (e) {
+        if (e.code === 'conflict' || (e.code === 'invalid' && /sha/i.test(e.message)) || (e.code === 'missing' && p.del)) { // bản trên mạng đã khác → lấy về để người dùng chọn
+          if (p.del && e.code === 'missing') delete d.pages[name];
+          else { try { const f = await this.gh('GET', this.path(name)); const txt = this.b64d(f.content); if (txt === p.text && !p.del) { p.sha = f.sha; p.dirty = false; } else p.conflict = { text: txt, sha: f.sha }; } catch (e2) { if (e2.code === 'missing') { p.sha = ''; } else this._net = this.why(e2); } }
+        } else this._net = this.why(e);
+      }
+      this.save(); this.paint(); return !this._net;
+    });
+  },
+  schedule(name) { clearTimeout(this._timer); this._timer = setTimeout(() => { this._push1(name); }, this.PUSH_MS); },
+  flush() { clearTimeout(this._timer); const d = this.data(); for (const n of Object.keys(d.pages)) if ((d.pages[n].dirty || d.pages[n].del) && !d.pages[n].conflict) this._push1(n); return this._q; },
+
+  // ── thao tác trang ──
+  edit(text) { const d = this.data(), n = this.cur(); if (!n) return; const p = d.pages[n]; if (text.length > this.MAX) { text = text.slice(0, this.MAX); this._net = 'Trang đã dài tối đa (400.000 ký tự) — phần gõ thêm không được lưu'; } if (p.text === text) return; p.text = text; p.dirty = true; p.at = Date.now(); this.save(); this.paintStatus(); this.paintList(); this.schedule(n); },
+  add(name) {
+    name = String(name || '').trim(); const d = this.data();
+    if (!this.nameOk(name)) { Notify.error('Ghi chú: tên trang không hợp lệ (1–80 ký tự, không chứa / \\ : * ? " < > |, không bắt đầu bằng dấu chấm)'); return false; }
+    const clash = Object.keys(d.pages).find(k => k.toLowerCase() === name.toLowerCase()); if (clash && !d.pages[clash].del) { Notify.error(`Ghi chú: đã có trang “${clash}”`); return false; }
+    if (clash) delete d.pages[clash];
+    d.pages[name] = { text: '', sha: '', dirty: true, at: Date.now(), del: false, conflict: null }; d.cur = name; this.save(); this.render(); this._push1(name); return true;
+  },
+  rename(to) {
+    const d = this.data(), from = this.cur(); to = String(to || '').trim(); if (!from || to === from) return false;
+    if (d.pages[from].conflict) { Notify.error('Ghi chú: xử lý xung đột của trang này trước khi đổi tên'); return false; }
+    if (!this.nameOk(to)) { Notify.error('Ghi chú: tên trang không hợp lệ'); return false; }
+    if (Object.keys(d.pages).some(k => k.toLowerCase() === to.toLowerCase() && k !== from && !d.pages[k].del)) { Notify.error(`Ghi chú: đã có trang “${to}”`); return false; }
+    const p = d.pages[from]; d.pages[to] = { text: p.text, sha: '', dirty: true, at: Date.now(), del: false, conflict: null };
+    if (p.sha) { p.del = true; p.dirty = false; } else delete d.pages[from];
+    d.cur = to; this.save(); this.render(); this._push1(to); if (d.pages[from]) this._push1(from); return true;
+  },
+  remove() {
+    const d = this.data(), n = this.cur(); if (!n) return false; const p = d.pages[n];
+    if (!confirm(`Xoá trang “${n}”?\n\n${p.sha ? 'Trang cũng bị xoá trên GitHub (vẫn lấy lại được từ lịch sử của kho).' : 'Trang này chưa từng lên GitHub — xoá là mất hẳn.'}`)) return false;
+    if (p.sha) { p.del = true; p.dirty = false; p.conflict = null; } else delete d.pages[n];
+    d.cur = ''; this.save(); this.render(); if (d.pages[n]) this._push1(n); return true;
+  },
+  resolve(how) {
+    const d = this.data(), n = this.cur(), p = d.pages[n]; if (!p || !p.conflict) return;
+    if (how === 'theirs') { p.text = p.conflict.text; p.sha = p.conflict.sha; p.dirty = false; p.conflict = null; }
+    else if (how === 'mine') { p.sha = p.conflict.sha; p.dirty = true; p.conflict = null; }
+    else { let m = n + ' (máy này)', i = 2; while (d.pages[m]) m = `${n} (máy này ${i++})`; if (!this.nameOk(m)) m = ('Bản máy này ' + Date.now()).slice(0, 80); d.pages[m] = { text: p.text, sha: '', dirty: true, at: Date.now(), del: false, conflict: null }; p.text = p.conflict.text; p.sha = p.conflict.sha; p.dirty = false; p.conflict = null; }
+    this.save(); this.render(); this.flush();
+  },
+
+  // ── (v210) dấu đầu file: ghim / mindmap — là chú thích HTML nên không hiện khi xem trên github.com ──
+  meta(text) { const m = /^((?:<!--\s*(?:ghim|mindmap)\s*-->[ \t]*\r?\n)*)/.exec(String(text || '')), head = m ? m[1] : ''; return { pin: /<!--\s*ghim\s*-->/.test(head), map: /<!--\s*mindmap\s*-->/.test(head), body: String(text || '').slice(head.length) }; },
+  compose(body, pin, map) { return (pin ? '<!-- ghim -->\n' : '') + (map ? '<!-- mindmap -->\n' : '') + body; },
+  body() { const n = this.cur(); return n ? this.meta(this.data().pages[n].text).body : ''; },
+  setBody(body) { const n = this.cur(); if (!n) return; const m = this.meta(this.data().pages[n].text); this.edit(this.compose(body, m.pin, m.map)); },
+  setPin(on) { const n = this.cur(); if (!n) return; const p = this.data().pages[n]; if (p.conflict) { Notify.error('Ghi chú: xử lý xung đột của trang này trước'); return; } const m = this.meta(p.text); this.edit(this.compose(m.body, !!on, m.map)); this.paint(); },
+
+  // ── tiện ích chữ ──
+  escH(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;'); },
+  fold(s) { return String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').replace(/Đ/g, 'D').toLowerCase(); },
+  p2(n) { return String(n).padStart(2, '0'); },
+  today() { const d = new Date(); return `${d.getFullYear()}-${this.p2(d.getMonth() + 1)}-${this.p2(d.getDate())}`; },
+  stamp() { const d = new Date(); return `${this.p2(d.getDate())}/${this.p2(d.getMonth() + 1)}/${d.getFullYear()} ${this.p2(d.getHours())}:${this.p2(d.getMinutes())}`; },
+  // tìm không phân biệt hoa thường / dấu; trả vị trí trong chuỗi GỐC
+  findAll(text, q) {
+    const fq = this.fold(q); if (!fq) return []; let f = ''; const map = [];
+    for (let i = 0; i < text.length; i++) { const c = this.fold(text[i]); for (let k = 0; k < c.length; k++) { f += c[k]; map.push(i); } }
+    const out = []; let at = 0; for (;;) { const i = f.indexOf(fq, at); if (i < 0 || out.length >= 2000) break; const s = map[i], e = map[i + fq.length - 1] + 1; out.push([s, e]); at = i + fq.length; } return out;
+  },
+  // bối cảnh giao dịch lúc này (CHỈ ĐỌC State) → vài dòng markdown
+  context() {
+    const L = []; let sym = '', tf = '', px = null, env = '';
+    try { sym = State.currentSymbol || ''; tf = State.currentInterval || ''; px = State.lastPrices[sym]; env = CONFIG.ENV[State.env].label; } catch (e) { /* thiếu gì bỏ nấy */ }
+    L.push(`**[${this.stamp()}] ${sym}${tf ? ' · ' + tf : ''}${px > 0 ? ' · giá ' + Utils.fmt(px, Utils.decimalsOf ? undefined : 2) : ''}${env ? ' · ' + env : ''}**`);
+    try { for (const p of State.positions) { const a = +p.positionAmt; if (!a) continue; const up = +p.unrealizedProfit; L.push(`- ${a > 0 ? 'Long' : 'Short'} ${p.symbol} ${Math.abs(a)} @ ${Utils.fmt(+p.entryPrice)}${isFinite(up) ? ` · lãi/lỗ treo ${up >= 0 ? '+' : ''}${Utils.fmt(up)} USDT` : ''}`); } } catch (e) { /* không có vị thế */ }
+    return L.join('\n') + '\n';
+  },
+  TEMPLATES: [
+    { id: 'blank', label: 'Trang trống', hint: 'bắt đầu từ trang trắng', name: () => '', text: () => '' },
+    { id: 'journal', label: 'Nhật ký giao dịch', hint: 'một ngày giao dịch: bối cảnh, lệnh, bài học', name: N => 'Nhật ký ' + N.today(), text: N => `# Nhật ký ${N.today()}\n\n## Bối cảnh thị trường\n- Xu hướng khung lớn:\n- Vùng giá quan trọng:\n\n## Kế hoạch\n- [ ] Chỉ vào lệnh thuận xu hướng\n- [ ] Rủi ro tối đa mỗi lệnh:\n\n## Lệnh đã vào\n| Giờ | Mã | Chiều | Lý do | Kết quả |\n|---|---|---|---|---|\n|  |  |  |  |  |\n\n## Bài học\n- \n` },
+    { id: 'week', label: 'Kế hoạch tuần', hint: 'mục tiêu, vùng giá, việc cần làm', name: N => 'Kế hoạch tuần ' + N.today(), text: N => `# Kế hoạch tuần (từ ${N.today()})\n\n## Mục tiêu\n- \n\n## Mã theo dõi và vùng giá\n| Mã | Xu hướng | Vùng mua | Vùng bán | Ghi chú |\n|---|---|---|---|---|\n|  |  |  |  |  |\n\n## Việc cần làm\n- [ ] \n\n## Nhìn lại cuối tuần\n- Làm đúng:\n- Làm sai:\n` },
+    { id: 'check', label: 'Checklist trước lệnh', hint: 'các điều phải đúng trước khi bấm lệnh', name: () => 'Checklist trước lệnh', text: () => `# Checklist trước khi vào lệnh\n\n- [ ] Thuận xu hướng khung lớn\n- [ ] Có vùng giá rõ để đặt SL\n- [ ] Rủi ro lệnh này trong giới hạn\n- [ ] Tỷ lệ lời / lỗ đạt yêu cầu\n- [ ] Không vào vì sợ lỡ\n- [ ] Đã xem lịch tin\n` },
+    { id: 'map', label: 'Mindmap', hint: 'sơ đồ tư duy: thêm nhánh bằng Tab / Enter', name: () => '', text: N => `<!-- mindmap -->\n# Ý chính\n\n- Nhánh 1\n- Nhánh 2\n- Nhánh 3\n` }
+  ],
+  newFromTemplate(id) {
+    const tp = this.TEMPLATES.find(x => x.id === id) || this.TEMPLATES[0], def = tp.name(this);
+    const n = prompt(tp.id === 'map' ? 'Tên mindmap mới:' : 'Tên trang mới:', def); if (n === null) return false;
+    let text = tp.text(this); const name = String(n).trim();
+    if (tp.id === 'map' && this.nameOk(name)) text = text.replace('# Ý chính', '# ' + name);
+    if (!this.add(name)) return false;
+    if (text) { const p = this.data().pages[name]; p.text = text; p.dirty = true; this.save(); this.render(); this._push1(name); }
+    return true;
+  },
+  openToday() { const name = 'Nhật ký ' + this.today(), d = this.data(); if (d.pages[name] && !d.pages[name].del) { d.cur = name; this.save(); this.render(); return; } if (this.add(name)) { const p = d.pages[name]; p.text = this.TEMPLATES[1].text(this); p.dirty = true; this.save(); this.render(); this._push1(name); } },
+
+  // ── markdown → HTML an toàn (mọi chữ đều được escape trước; chỉ liên kết http / https / mailto) ──
+  mdInline(s) {
+    const codes = []; s = s.replace(/`([^`\n]+)`/g, (m, c) => { codes.push(c); return '\u0001' + (codes.length - 1) + '\u0001'; });
+    s = s.replace(/\[([^\]\n]+)\]\(((?:https?:\/\/|mailto:)[^\s)]+)\)/g, (m, t, u) => { codes.push(null); const k = codes.length - 1; codes[k] = { a: `<a href="${u}" target="_blank" rel="noopener noreferrer">`, t }; return '\u0002' + k + '\u0002'; });
+    s = s.replace(/(^|[\s(])(https?:\/\/[^\s<)]+)/g, (m, a, u) => { codes.push({ a: `<a href="${u}" target="_blank" rel="noopener noreferrer">`, t: u, raw: true }); return a + '\u0002' + (codes.length - 1) + '\u0002'; });
+    const fmt = x => x.replace(/\*\*([^*\n]+)\*\*/g, '<b>$1</b>').replace(/(^|[^\w*])\*([^*\s][^*\n]*)\*(?!\w)/g, '$1<i>$2</i>').replace(/~~([^~\n]+)~~/g, '<s>$1</s>').replace(/==([^=\n]+)==/g, '<mark>$1</mark>');
+    s = fmt(s);
+    s = s.replace(/\u0002(\d+)\u0002/g, (m, i) => { const o = codes[+i]; return o.a + (o.raw ? o.t : fmt(o.t)) + '</a>'; });
+    return s.replace(/\u0001(\d+)\u0001/g, (m, i) => `<code>${codes[+i]}</code>`);
+  },
+  md(src) {
+    const L = String(src).replace(/\r\n?/g, '\n').split('\n'), out = [], E = s => this.escH(s), I = s => this.mdInline(E(s)); let i = 0, m;
+    const listRe = /^(\s*)([-*+]|\d{1,3}[.)])\s+(.*)$/, hrRe = /^\s*([-*_])(\s*\1){2,}\s*$/, tblSep = NotesTable.SEP; /* (v219) dòng kẻ của bảng: dùng chung một luật với NotesTable */
+    const cells = r => r.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map(c => c.trim());
+    const blockStart = ln => /^```/.test(ln) || /^#{1,6}\s/.test(ln) || hrRe.test(ln) || /^\s*>/.test(ln) || listRe.test(ln);
+    while (i < L.length) {
+      const ln = L[i];
+      if (/^\s*$/.test(ln)) { i++; continue; }
+      if (/^```/.test(ln)) { const buf = []; i++; while (i < L.length && !/^```/.test(L[i])) buf.push(L[i++]); i++; out.push(`<pre><code>${E(buf.join('\n'))}</code></pre>`); continue; }
+      if ((m = /^(#{1,6})\s+(.*)$/.exec(ln))) { out.push(`<h${m[1].length}>${I(m[2])}</h${m[1].length}>`); i++; continue; }
+      if (hrRe.test(ln)) { out.push('<hr>'); i++; continue; }
+      if (/^\s*>/.test(ln)) { const buf = []; while (i < L.length && /^\s*>/.test(L[i])) buf.push(L[i++].replace(/^\s*>\s?/, '')); out.push(`<blockquote>${buf.map(I).join('<br>')}</blockquote>`); continue; }
+      if (/\|/.test(ln) && i + 1 < L.length && tblSep.test(L[i + 1]) && /\|/.test(L[i + 1])) {
+        const head = NotesTable.split(ln), al = NotesTable.split(L[i + 1]).map(x => NotesTable.alignOf(x)), st = k => (al[k] ? ` style="text-align:${al[k] === 'r' ? 'right' : al[k] === 'c' ? 'center' : 'left'}"` : ''); i += 2; const rows = []; while (i < L.length && /\|/.test(L[i]) && !/^\s*$/.test(L[i])) rows.push(NotesTable.split(L[i++]));
+        out.push(`<div class="nt-tw"><table><thead><tr>${head.map((c, k) => `<th${st(k)}>${I(c)}</th>`).join('')}</tr></thead><tbody>${rows.map(r => `<tr>${head.map((h, k) => `<td${st(k)}>${I(r[k] || '')}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`); continue; /* (v219) căn cột theo dòng kẻ; bảng rộng thì cuộn ngang */
+      }
+      if (listRe.test(ln)) {
+        const items = []; while (i < L.length && (m = listRe.exec(L[i]))) { items.push({ ind: m[1].replace(/\t/g, '  ').length, ord: /\d/.test(m[2]), txt: m[3], line: i }); i++; }
+        let h = ''; const st = [];
+        for (const it of items) {
+          while (st.length && it.ind < st[st.length - 1].ind) h += `</li></${st.pop().tag}>`;
+          if (!st.length || it.ind > st[st.length - 1].ind) { const tag = it.ord ? 'ol' : 'ul'; h += `<${tag}>`; st.push({ ind: it.ind, tag }); } else h += '</li>';
+          const t = /^\[( |x|X)\]\s+(.*)$/.exec(it.txt);
+          h += t ? `<li class="nt-task${t[1] !== ' ' ? ' done' : ''}"><input type="checkbox" data-line="${it.line}"${t[1] !== ' ' ? ' checked' : ''}> <span>${I(t[2])}</span>` : `<li>${I(it.txt)}`;
+        }
+        while (st.length) h += `</li></${st.pop().tag}>`; out.push(h); continue;
+      }
+      const buf = []; while (i < L.length && !/^\s*$/.test(L[i]) && !(buf.length && blockStart(L[i]))) buf.push(L[i++]);
+      out.push(`<p>${buf.map(I).join('<br>')}</p>`);
+    }
+    return out.join('\n');
+  },
+
+  // ── soạn thảo: thao tác trên ô gõ (giữ được Ctrl+Z của trình duyệt) ──
+  ta() { return this.el ? this.el.querySelector('#ntText') : null; },
+  ins(text, selFrom, selTo) { // thay vùng chọn bằng text; selFrom / selTo: vùng chọn mới tính từ đầu đoạn vừa chèn
+    const t = this.ta(); if (!t || t.disabled) return; t.focus(); const s = t.selectionStart; let ok = false;
+    try { ok = document.execCommand('insertText', false, text); } catch (e) { ok = false; }
+    if (!ok) { t.setRangeText(text, t.selectionStart, t.selectionEnd, 'end'); }
+    if (selFrom !== undefined) { try { t.setSelectionRange(s + selFrom, s + (selTo === undefined ? selFrom : selTo)); } catch (e) { /* bỏ qua */ } }
+    this.setBody(t.value); this.paintPreview();
+  },
+  wrap(a, b, ph) { const t = this.ta(); if (!t) return; const sel = t.value.slice(t.selectionStart, t.selectionEnd) || ph; this.ins(a + sel + b, a.length, a.length + sel.length); },
+  lines(fn) { // áp fn(dòng, thứ tự) cho mọi dòng chạm vùng chọn
+    const t = this.ta(); if (!t) return; const v = t.value; let s = v.lastIndexOf('\n', t.selectionStart - 1) + 1, e = v.indexOf('\n', t.selectionEnd > t.selectionStart && v[t.selectionEnd - 1] === '\n' ? t.selectionEnd - 1 : t.selectionEnd); if (e < 0) e = v.length;
+    const out = v.slice(s, e).split('\n').map(fn).join('\n'); t.setSelectionRange(s, e); this.ins(out, 0, out.length);
+  },
+  prefix(pf) { const re = /^(\s*)(?:[-*+]\s+(?:\[[ xX]\]\s+)?|\d{1,3}[.)]\s+|#{1,6}\s+|>\s?)?/; this.lines((ln, k) => { const m = re.exec(ln), ind = m[1], rest = ln.slice(m[0].length), had = ln.slice(ind.length, m[0].length); const want = pf === '1. ' ? `${k + 1}. ` : pf; return had === want || (pf === '1. ' && /^\d/.test(had)) ? ind + rest : ind + want + rest; }); },
+  tool(k) {
+    if (k === 'b') return this.wrap('**', '**', 'chữ đậm'); if (k === 'i') return this.wrap('*', '*', 'chữ nghiêng'); if (k === 's') return this.wrap('~~', '~~', 'gạch ngang'); if (k === 'hl') return this.wrap('==', '==', 'tô sáng'); if (k === 'code') return this.wrap('`', '`', 'mã');
+    if (k === 'h') return this.prefix('## '); if (k === 'ul') return this.prefix('- '); if (k === 'ol') return this.prefix('1. '); if (k === 'task') return this.prefix('- [ ] '); if (k === 'quote') return this.prefix('> ');
+    if (k === 'link') { const t = this.ta(), sel = t.value.slice(t.selectionStart, t.selectionEnd) || 'chữ hiện', x = `[${sel}](https://)`; return this.ins(x, sel.length + 3, sel.length + 11); }
+    if (k === 'hr') return this.ins('\n\n---\n\n', 7);
+    if (k === 'time') { const x = this.stamp() + ' '; return this.ins(x, x.length); }
+    if (k === 'ctx') { const t = this.ta(), atStart = t.selectionStart === 0 || t.value[t.selectionStart - 1] === '\n', x = (atStart ? '' : '\n') + this.context(); return this.ins(x, x.length); }
+    if (k === 'table') return this.tblPick();
+  },
+  // ── (v219) BẢNG: giao diện. Các phép tách / dựng / biến đổi nằm ở NotesTable ──
+  TBL_OPS: [['rowAbove', '+ Hàng ↑', 'Thêm một hàng phía TRÊN hàng đang đứng'], ['rowBelow', '+ Hàng ↓', 'Thêm một hàng phía DƯỚI hàng đang đứng'], ['colLeft', '+ Cột ←', 'Thêm một cột bên TRÁI cột đang đứng'], ['colRight', '+ Cột →', 'Thêm một cột bên PHẢI cột đang đứng'], '|',
+    ['rowUp', 'Hàng ↑', 'Dời hàng đang đứng lên trên'], ['rowDown', 'Hàng ↓', 'Dời hàng đang đứng xuống dưới'], ['colMoveLeft', 'Cột ←', 'Dời cột đang đứng sang trái'], ['colMoveRight', 'Cột →', 'Dời cột đang đứng sang phải'], '|',
+    ['alignL', '⇤', 'Căn TRÁI cột đang đứng (bấm lại để bỏ)'], ['alignC', '↔', 'Căn GIỮA cột đang đứng (bấm lại để bỏ)'], ['alignR', '⇥', 'Căn PHẢI cột đang đứng — hợp với cột số (bấm lại để bỏ)'], '|',
+    ['sortAsc', 'A→Z', 'Sắp xếp các hàng theo cột đang đứng, tăng dần (cột toàn số thì xếp theo số; ô trống xuống cuối)'], ['sortDesc', 'Z→A', 'Sắp xếp các hàng theo cột đang đứng, giảm dần'], '|',
+    ['copy', 'Chép bảng', 'Chép cả bảng để dán vào Excel / Google Sheets'], ['delRow', '✕ Hàng', 'Xoá hàng đang đứng'], ['delCol', '✕ Cột', 'Xoá cột đang đứng'], ['delTable', '✕ Bảng', 'Xoá cả bảng']],
+  tblHere() { const t = this.ta(); if (!t || t.disabled || t.offsetParent === null) return null; return NotesTable.find(t.value, t.selectionStart); },
+  tblPut(T, r, c, caretOnly) { /* ghi bảng T vào chỗ bảng cũ (giữ được Ctrl+Z), đặt vùng chọn vào ô (r, c) */
+    const t = this.ta(), B = NotesTable.build(T), rg = B.cell(r, c); t.setSelectionRange(T.from, T.to);
+    if (t.value.slice(T.from, T.to) === B.text) { t.setSelectionRange(T.from + (caretOnly ? rg[1] : rg[0]), T.from + rg[1]); return; }
+    this.ins(B.text, caretOnly ? rg[1] : rg[0], rg[1]);
+  },
+  tblDo(k) {
+    const T = this.tblHere(); if (!T) { Notify.toast('Ghi chú: đặt con trỏ vào trong một bảng trước'); return false; }
+    if (k === 'copy') { const x = NotesTable.toTsv(T), ok = () => Notify.toast(`Ghi chú: đã chép bảng ${T.align.length} cột × ${T.rows.length} hàng — dán được vào Excel / Google Sheets`); try { navigator.clipboard.writeText(x).then(ok, () => Notify.error('Ghi chú: trình duyệt không cho chép')); } catch (e) { Notify.error('Ghi chú: trình duyệt không cho chép'); } return true; }
+    if (k === 'delTable') { const t = this.ta(); if (T.rows.length * T.align.length > 6 && !confirm(`Xoá cả bảng ${T.align.length} cột × ${T.rows.length} hàng?`)) return false; t.setSelectionRange(T.from, Math.min(t.value.length, T.to + (t.value[T.to] === '\n' ? 1 : 0))); this.ins('', 0); this.tblBar(); return true; }
+    if (!NotesTable.op(T, k)) { Notify.toast(k === 'delRow' ? 'Ghi chú: không xoá hàng tiêu đề / hàng cuối cùng của bảng (dùng “✕ Bảng” để xoá cả bảng)' : k === 'delCol' ? 'Ghi chú: bảng phải còn ít nhất một cột' : 'Ghi chú: không dời thêm được nữa'); return false; }
+    this.tblPut(T, T.r, T.c); this.tblBar(); return true;
+  },
+  tblKey(e) { /* trong bảng: Tab / Shift+Tab sang ô kế / ô trước, Enter xuống hàng dưới (hết bảng thì thêm hàng; hàng cuối đang trống thì thoát bảng). Trả true nếu đã xử lý */
+    const t = this.ta(); if (t.value.slice(t.selectionStart, t.selectionEnd).includes('\n')) return false; /* đang bôi nhiều dòng: để phím làm việc thường */ const T = NotesTable.find(t.value, t.selectionStart); if (!T) return false;
+    const n = T.align.length; let r = T.r, c = T.c;
+    if (e.key === 'Tab') { if (e.shiftKey) { c--; if (c < 0) { c = n - 1; r--; } if (r < 0) { r = 0; c = 0; } } else { c++; if (c >= n) { c = 0; r++; } if (r >= T.rows.length) T.rows.push(Array(n).fill('')); } this.tblPut(T, r, c); return true; }
+    const last = r === T.rows.length - 1;
+    if (last && r > 0 && T.rows[r].every(x => String(x).trim() === '')) { T.rows.pop(); const B = NotesTable.build(T); const nl = t.value[T.to] === '\n'; t.setSelectionRange(T.from, T.to); this.ins(B.text + (nl ? '' : '\n'), B.text.length + 1); this.tblBar(); return true; } /* hàng cuối trống + Enter → bỏ hàng đó, ra khỏi bảng */
+    if (last) T.rows.push(Array(n).fill('')); this.tblPut(T, r + 1, c); return true;
+  },
+  tblPaste(e) { /* dán vùng ô chép từ Excel / Sheets: ngoài bảng → thành bảng mới (hàng đầu là tiêu đề); trong bảng → điền từ ô đang đứng, tự nới bảng */
+    let txt = ''; try { txt = (e.clipboardData || window.clipboardData).getData('text/plain'); } catch (er) { return false; } const G = NotesTable.fromTsv(txt); if (!G) return false;
+    const t = this.ta(), T = NotesTable.find(t.value, t.selectionStart);
+    if (T) { const need = T.c + G[0].length; while (T.align.length < need) { for (const row of T.rows) row.push(''); T.align.push(''); T.rows[0][T.align.length - 1] = 'Cột ' + T.align.length; } for (let i = 0; i < G.length; i++) { const rr = T.r + i; while (T.rows.length <= rr) T.rows.push(Array(T.align.length).fill('')); for (let k = 0; k < G[i].length; k++) T.rows[rr][T.c + k] = G[i][k]; } e.preventDefault(); this.tblPut(T, Math.min(T.rows.length - 1, T.r + G.length - 1), Math.min(T.align.length - 1, T.c + G[0].length - 1), true); }
+    else { if (G.length < 2) return false; const N = { rows: G, align: Array(G[0].length).fill('') }; G[0].forEach((h, i) => { const col = G.slice(1).map(r => r[i]).filter(x => x !== ''); if (col.length && col.every(x => !isNaN(NotesTable.num(x)))) N.align[i] = 'r'; }); /* cột toàn số → căn phải */
+      const B = NotesTable.build(N), v = t.value, a = t.selectionStart, pre = a === 0 || v.slice(Math.max(0, a - 2), a) === '\n\n' ? '' : v[a - 1] === '\n' ? '\n' : '\n\n', x = pre + B.text + '\n'; e.preventDefault(); this.ins(x, x.length); }
+    Notify.toast(`Ghi chú: đã dán thành bảng ${G[0].length} cột × ${G.length} hàng (Ctrl+Z để bỏ)`); this.tblBar(); return true;
+  },
+  tblInsert(cols, rows) { const t = this.ta(); if (!t) return; const N = NotesTable.make(cols, rows), B = NotesTable.build(N), v = t.value, a = t.selectionStart, inTbl = NotesTable.find(v, a); if (inTbl) t.setSelectionRange(inTbl.to, inTbl.to);
+    const at = t.selectionStart, pre = at === 0 || v.slice(Math.max(0, at - 2), at) === '\n\n' ? '' : v[at - 1] === '\n' ? '\n' : '\n\n', rg = B.cell(0, 0), x = pre + B.text + '\n'; this.ins(x, pre.length + rg[0], pre.length + rg[1]); this.tblBar(); },
+  tblPick() { /* bảng chọn cỡ: rê / chạm để chọn số cột × số hàng */
+    if (!this.el) return; const old = this.el.querySelector('#ntTblPick'); if (old) { old.remove(); return; } this.closeMenu();
+    const a = this.el.querySelector('#ntT_table'), m = document.createElement('div'), C = 8, R = 8; m.id = 'ntTblPick'; m.className = 'nt-menu';
+    m.innerHTML = `<div id="ntTblGrid">${Array.from({ length: R * C }, (x, i) => `<i data-c="${i % C + 1}" data-r="${Math.floor(i / C) + 1}"></i>`).join('')}</div><div id="ntTblSize" class="muted">Chọn số cột × số hàng</div><div class="muted" style="font-size:11px;padding:0 4px 3px;max-width:190px;">Hoặc chép vùng ô ở Excel / Google Sheets rồi dán thẳng vào ô soạn thảo.</div>`;
+    this.el.querySelector('#ntMain').appendChild(m); const ar = a.getBoundingClientRect(), hr = this.el.querySelector('#ntMain').getBoundingClientRect(); m.style.top = (ar.bottom - hr.top + 3) + 'px'; m.style.left = Math.max(4, Math.min(ar.left - hr.left, hr.width - 210)) + 'px';
+    const mark = (c, r) => { for (const x of m.querySelectorAll('#ntTblGrid i')) x.classList.toggle('on', +x.dataset.c <= c && +x.dataset.r <= r); m.querySelector('#ntTblSize').textContent = c ? `${c} cột × ${r} hàng (chưa kể hàng tiêu đề)` : 'Chọn số cột × số hàng'; };
+    const close = () => { m.remove(); document.removeEventListener('mousedown', off, true); }, off = ev => { if (!m.contains(ev.target) && ev.target !== a) close(); };
+    m.addEventListener('mouseover', ev => { const x = ev.target.closest('i'); if (x) mark(+x.dataset.c, +x.dataset.r); }); m.addEventListener('mousedown', ev => ev.preventDefault());
+    m.addEventListener('click', ev => { const x = ev.target.closest('i'); if (!x) return; close(); this.tblInsert(+x.dataset.c, +x.dataset.r); });
+    setTimeout(() => document.addEventListener('mousedown', off, true), 0);
+  },
+  tblBar() { /* thanh công cụ bảng: chỉ hiện khi con trỏ đang ở trong một bảng */
+    if (!this.el) return; const bar = this.el.querySelector('#ntTblBar'); if (!bar) return; const t = this.ta(), on = !!t && document.activeElement === t && this.el.querySelector('#ntTools').style.display !== 'none' && !!this.tblHere();
+    const keep = !on && this._tblHold && Date.now() < this._tblHold; if (keep) return; const d = on ? 'flex' : 'none'; if (bar.style.display !== d) bar.style.display = d;
+  },
+  onKey(e) {
+    const t = this.ta(); if (!t) return; const mod = e.ctrlKey || e.metaKey;
+    if (mod && !e.altKey && !e.shiftKey) { const k = e.key.toLowerCase(); if (k === 'b' || k === 'i') { e.preventDefault(); this.tool(k); return; } if (k === 's') { e.preventDefault(); this.flush(); this._saidSave = Date.now(); this.paintStatus(); return; } }
+    if ((e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey)) && !mod && !e.altKey && !e.isComposing) { let did = false; try { did = this.tblKey(e); } catch (er) { did = false; } if (did) { e.preventDefault(); return; } } /* (v219) đang ở trong bảng */
+    if (e.key === 'Tab' && !mod && !e.altKey) { e.preventDefault(); if (e.shiftKey) this.lines(ln => ln.replace(/^( {1,2}|\t)/, '')); else if (t.selectionStart === t.selectionEnd && !/^\s*(?:[-*+]|\d{1,3}[.)])\s/.test(t.value.slice(t.value.lastIndexOf('\n', t.selectionStart - 1) + 1))) this.ins('  ', 2); else this.lines(ln => '  ' + ln); return; }
+    if (e.key === 'Enter' && !mod && !e.shiftKey && !e.altKey && t.selectionStart === t.selectionEnd) {
+      const v = t.value, at = t.selectionStart, ls = v.lastIndexOf('\n', at - 1) + 1, line = v.slice(ls, at), m = /^(\s*)([-*+]|(\d{1,3})([.)]))\s+(\[[ xX]\]\s+)?(.*)$/.exec(line);
+      if (!m) return;
+      e.preventDefault();
+      if (!m[6].trim()) { t.setSelectionRange(ls, at); this.ins('', 0); return; } /* mục trống → thoát khỏi danh sách */
+      const x = '\n' + m[1] + (m[3] ? (+m[3] + 1) + m[4] : m[2]) + ' ' + (m[5] ? '[ ] ' : ''); this.ins(x, x.length);
+    }
+  },
+  toggleTask(line) { const L = this.body().split('\n'); if (L[line] === undefined) return; const n = L[line].replace(/\[( |x|X)\]/, (m, c) => (c === ' ' ? '[x]' : '[ ]')); if (n === L[line]) return; L[line] = n; this.setBody(L.join('\n')); this._reload = true; this.paintPage(); },
+  download() { const n = this.cur(); if (!n) return; const a = document.createElement('a'), u = URL.createObjectURL(new Blob([this.data().pages[n].text], { type: 'text/markdown;charset=utf-8' })); a.href = u; a.download = n + '.md'; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(u), 4000); },
+  copyAll() { const t = this.body(); try { navigator.clipboard.writeText(t).then(() => Notify.toast('Ghi chú: đã chép toàn bộ trang'), () => Notify.error('Ghi chú: trình duyệt không cho chép')); } catch (e) { Notify.error('Ghi chú: trình duyệt không cho chép'); } },
+
+  // ── cửa sổ ──
+  esc(s) { return Utils.escapeHtml(String(s)); },
+  css() {
+    if (document.getElementById('ntCss')) return; const st = document.createElement('style'); st.id = 'ntCss';
+    st.textContent = '#ntWin{--nt-fs:13.5px;position:fixed;z-index:97;min-width:460px;min-height:300px;max-width:100vw;max-height:100vh;display:flex;flex-direction:column;background:rgba(15,19,28,.985);border:1px solid var(--border2,#2f3850);border-radius:10px;box-shadow:0 12px 34px rgba(0,0,0,.6);color:var(--text);font-size:12.5px;resize:both;overflow:hidden;}'
+      + '#ntWin .btn{padding:2px 8px;font-size:12px;}#ntWin .nt-h{display:flex;align-items:center;gap:6px;padding:6px 8px 6px 11px;border-bottom:1px solid var(--border);cursor:move;user-select:none;flex:0 0 auto;}#ntWin .nt-h b{font-size:13px;}#ntWin .sp{flex:1;}'
+      + '#ntWin .nt-b{display:flex;flex:1 1 auto;min-height:0;}#ntSide{flex:0 0 178px;border-right:1px solid var(--border);display:flex;flex-direction:column;min-height:0;}#ntSideTop{padding:6px;display:flex;flex-direction:column;gap:5px;border-bottom:1px solid var(--border);}#ntFind{width:100%;padding:4px 7px;font-size:12px;}#ntSideBtns{display:flex;gap:4px;}#ntSideBtns .btn{flex:1;padding:3px 4px;}'
+      + '#ntList{flex:1 1 auto;overflow:auto;padding:5px;display:flex;flex-direction:column;gap:2px;}#ntList .nt-p{display:block;width:100%;text-align:left;border:0;background:none;color:var(--text);padding:5px 7px;border-radius:5px;cursor:pointer;font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:0 0 auto;}#ntList .nt-p:hover{background:rgba(255,255,255,.05);}#ntList .nt-p.on{background:rgba(240,185,11,.13);color:var(--amber);font-weight:700;}#ntList .nt-p small{display:block;font-weight:400;color:var(--muted);font-size:11px;overflow:hidden;text-overflow:ellipsis;}#ntList .nt-none{color:var(--muted);padding:8px;font-size:12px;}#ntSort{font-size:11px;padding:2px 4px;margin:0 6px 6px;}'
+      + '#ntMain{flex:1 1 auto;display:flex;flex-direction:column;min-width:0;position:relative;}#ntBar{display:flex;gap:5px;align-items:center;padding:5px 8px;border-bottom:1px solid var(--border);flex:0 0 auto;}#ntName{flex:1;min-width:50px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}'
+      + '#ntModes{display:inline-flex;border:1px solid var(--border2,#2f3850);border-radius:6px;overflow:hidden;}#ntModes button{border:0;background:none;color:var(--muted);padding:2px 9px;font-size:12px;cursor:pointer;}#ntModes button.on{background:rgba(240,185,11,.15);color:var(--amber);font-weight:700;}#ntPin.on,#ntMax.on{color:var(--amber);border-color:var(--amber);}'
+      + '#ntTools{display:flex;gap:3px;align-items:center;padding:4px 8px;border-bottom:1px solid var(--border);flex:0 0 auto;flex-wrap:wrap;}#ntTools button{border:1px solid transparent;background:none;color:var(--text);min-width:26px;height:24px;border-radius:5px;cursor:pointer;font-size:12.5px;padding:0 6px;}#ntTools button:hover{background:rgba(255,255,255,.07);border-color:var(--border2,#2f3850);}#ntTools .sep{width:1px;height:16px;background:var(--border);margin:0 3px;}'
+      + '#ntTblBar{display:none;gap:3px;align-items:center;padding:3px 8px;border-bottom:1px solid var(--border);flex:0 0 auto;flex-wrap:wrap;background:rgba(240,185,11,.05);}#ntTblBar button{border:1px solid var(--border2,#2f3850);background:none;color:var(--text);height:22px;border-radius:5px;cursor:pointer;font-size:11.5px;padding:0 6px;white-space:nowrap;}#ntTblBar button:hover{background:rgba(255,255,255,.08);border-color:var(--amber-dim,#7a6008);}#ntTblBar .sep{width:1px;height:14px;background:var(--border);margin:0 2px;}#ntTblGrid{display:grid;grid-template-columns:repeat(8,20px);gap:3px;padding:6px;}#ntTblGrid i{width:20px;height:20px;border:1px solid var(--border2,#2f3850);border-radius:3px;cursor:pointer;}#ntTblGrid i.on{background:rgba(240,185,11,.35);border-color:var(--amber);}#ntTblSize{font-size:12px;padding:0 6px 5px;}#ntView .nt-tw{overflow-x:auto;max-width:100%;}#ntWin.nt-mono #ntText{font-family:Consolas,"Cascadia Mono",ui-monospace,SFMono-Regular,Menlo,monospace;white-space:pre;overflow-x:auto;}'
+      + '#ntPanes{flex:1 1 auto;display:flex;min-height:0;}#ntText{flex:1 1 50%;min-width:0;resize:none;border:0;outline:0;background:transparent;color:var(--text);padding:10px 12px;font:var(--nt-fs)/1.6 "Segoe UI",system-ui,sans-serif;min-height:0;tab-size:2;}#ntText:disabled{opacity:.5;}'
+      + '#ntView{flex:1 1 50%;min-width:0;overflow:auto;padding:10px 14px;font:var(--nt-fs)/1.6 "Segoe UI",system-ui,sans-serif;user-select:text;}#ntPanes.split #ntView{border-left:1px solid var(--border);}'
+      + '#ntView h1{font-size:1.5em;margin:.2em 0 .5em;}#ntView h2{font-size:1.25em;margin:1em 0 .4em;padding-bottom:.2em;border-bottom:1px solid var(--border);}#ntView h3{font-size:1.1em;margin:.9em 0 .3em;}#ntView h4,#ntView h5,#ntView h6{font-size:1em;margin:.8em 0 .3em;color:var(--muted);}#ntView p{margin:.5em 0;}#ntView ul,#ntView ol{margin:.4em 0;padding-left:1.5em;}#ntView li{margin:.15em 0;}#ntView li.nt-task{list-style:none;margin-left:-1.3em;}#ntView li.nt-task.done>span{color:var(--muted);text-decoration:line-through;}#ntView li.nt-task input{vertical-align:-2px;cursor:pointer;}'
+      + '#ntView code{background:rgba(255,255,255,.08);padding:1px 5px;border-radius:4px;font:.92em Consolas,monospace;}#ntView pre{background:rgba(0,0,0,.35);border:1px solid var(--border);border-radius:6px;padding:8px 10px;overflow:auto;}#ntView pre code{background:none;padding:0;}#ntView blockquote{margin:.5em 0;padding:.2em .9em;border-left:3px solid var(--amber-dim,#7a6008);color:var(--muted);}#ntView hr{border:0;border-top:1px solid var(--border);margin:1em 0;}#ntView a{color:#6ea8ff;}#ntView mark{background:rgba(240,185,11,.35);color:inherit;padding:0 2px;border-radius:2px;}'
+      + '#ntView table{border-collapse:collapse;margin:.6em 0;}#ntView th,#ntView td{border:1px solid var(--border2,#2f3850);padding:4px 9px;text-align:left;}#ntView th{background:rgba(255,255,255,.05);}#ntView .nt-empty{color:var(--muted);}'
+      + '#ntMap{flex:1 1 auto;min-width:0;position:relative;overflow:hidden;outline:0;background:radial-gradient(circle at 50% 40%,rgba(255,255,255,.03),transparent 70%);cursor:grab;}#ntMap.pan{cursor:grabbing;}#ntMap svg{width:100%;height:100%;display:block;}#ntMap .nm-n{cursor:pointer;}#ntMap .nm-t{cursor:pointer;}#ntMapEdit{position:absolute;z-index:3;padding:4px 8px;font:13px "Segoe UI",system-ui,sans-serif;border:1px solid var(--amber);border-radius:7px;background:#0f131c;color:var(--text);outline:0;}'
+      + '#ntMapBar{position:absolute;left:8px;bottom:8px;z-index:2;display:flex;gap:3px;background:rgba(15,19,28,.92);border:1px solid var(--border2,#2f3850);border-radius:8px;padding:3px;}#ntMapBar button{border:0;background:none;color:var(--text);height:24px;min-width:26px;padding:0 7px;border-radius:5px;cursor:pointer;font-size:12px;}#ntMapBar button:hover{background:rgba(255,255,255,.08);}#ntMapBar button:disabled{opacity:.35;cursor:default;}#ntMapBar .sep{width:1px;background:var(--border);margin:3px 2px;}#ntMapHint{position:absolute;right:10px;bottom:10px;z-index:2;font-size:11px;color:var(--muted);text-align:right;pointer-events:none;max-width:60%;}'
+      + '#ntConf{display:none;padding:7px 10px;background:rgba(240,185,11,.12);border-bottom:1px solid var(--amber-dim,#7a6008);font-size:12px;}#ntConf .btn{margin:4px 4px 0 0;}'
+      + '#ntWin.nt-noside #ntSide{display:none;}#ntWin.nt-alone{border:0;border-radius:0;box-shadow:none;min-width:0;min-height:0;max-height:none;}#ntWin.nt-alone .nt-h{cursor:default;padding:8px 10px;}#ntWin.nt-alone #ntX,#ntWin.nt-alone #ntMax{display:none;}#ntWin.nt-alone .nt-b{position:relative;}#ntMap{touch-action:none;}'
+      + '@media (max-width:699px){#ntWin.nt-alone #ntSide{position:absolute;z-index:6;left:0;top:0;bottom:0;width:min(84vw,320px);flex:none;background:#0f131c;box-shadow:8px 0 26px rgba(0,0,0,.6);}#ntWin.nt-alone #ntPanes.split{flex-direction:column;}#ntWin.nt-alone #ntPanes.split #ntView{border-left:0;border-top:1px solid var(--border);}#ntWin.nt-alone #ntText,#ntWin.nt-alone #ntFind,#ntWin.nt-alone #ntCfg input,#ntWin.nt-alone #ntMapEdit{font-size:16px;}#ntWin.nt-alone .btn{padding:5px 10px;font-size:13px;}#ntWin.nt-alone #ntTools,#ntWin.nt-alone #ntTblBar{flex-wrap:nowrap;overflow-x:auto;}#ntWin.nt-alone #ntTblBar>*{flex:0 0 auto;white-space:nowrap;}#ntWin.nt-alone #ntTblBar button{height:30px;padding:0 9px;}#ntWin.nt-alone #ntTblGrid{grid-template-columns:repeat(8,26px);}#ntWin.nt-alone #ntTblGrid i{width:26px;height:26px;}#ntWin.nt-alone #ntTools button{min-width:34px;height:32px;flex:0 0 auto;}#ntWin.nt-alone #ntList .nt-p{padding:9px 9px;}#ntWin.nt-alone #ntMapHint{display:none;}#ntWin.nt-alone #ntMapBar{right:8px;overflow-x:auto;}#ntWin.nt-alone #ntMapBar button{height:32px;min-width:32px;white-space:nowrap;flex:0 0 auto;}#ntWin.nt-alone #ntModes button{padding:5px 9px;}}'
+      + '#ntStat{flex:0 0 auto;padding:4px 10px;border-top:1px solid var(--border);font-size:11.5px;color:var(--muted);display:flex;gap:8px;align-items:center;}'
+      + '#ntCfg{display:none;padding:10px 12px;border-bottom:1px solid var(--border);font-size:12px;line-height:1.5;overflow:auto;max-height:70%;}#ntCfg input{width:100%;padding:5px 7px;margin:3px 0 8px;}#ntCfg .btn{padding:3px 10px;margin-right:6px;}'
+      + '.nt-menu{position:absolute;z-index:5;min-width:210px;background:#121722;border:1px solid var(--border2,#2f3850);border-radius:8px;box-shadow:0 10px 28px rgba(0,0,0,.6);padding:4px;display:flex;flex-direction:column;}.nt-menu button{border:0;background:none;color:var(--text);text-align:left;padding:6px 9px;border-radius:5px;cursor:pointer;font-size:12.5px;}.nt-menu button:hover{background:rgba(255,255,255,.07);}.nt-menu button small{display:block;color:var(--muted);font-size:11px;}.nt-menu .sep{height:1px;background:var(--border);margin:3px 0;}';
+    document.head.appendChild(st);
+  },
+  isMap() { const n = this.cur(); return !!n && this.meta(this.data().pages[n].text).map; },
+  mode() { const u = this.ui(); if (this.isMap()) return u.mmode === 'edit' ? 'edit' : 'map'; return ['edit', 'split', 'view', 'map'].includes(u.mode) ? u.mode : 'edit'; },
+  setMode(m) { if (this.isMap()) this.saveUi({ mmode: m === 'edit' ? 'edit' : 'map' }); else this.saveUi({ mode: m }); this._reload = true; this.paintPage(); const t = this.ta(); if (t && (m === 'edit' || m === 'split')) t.focus(); else if (m === 'map' && this.el) this.el.querySelector('#ntMap').focus(); },
+  menu(id, anchor, items) {
+    this.closeMenu(); if (!this.el) return; const m = document.createElement('div'); m.className = 'nt-menu'; m.id = id;
+    m.innerHTML = items.map(it => (it === '-' ? '<div class="sep"></div>' : `<button id="${it.id}" data-k="${this.esc(it.k)}" title="${this.esc(it.title || '')}">${this.esc(it.label)}${it.hint ? `<small>${this.esc(it.hint)}</small>` : ''}</button>`)).join('');
+    this.el.appendChild(m); const w = this.el.getBoundingClientRect(), a = anchor.getBoundingClientRect(); m.style.top = (a.bottom - w.top + 3) + 'px'; m.style.left = Math.max(4, Math.min(a.left - w.left, w.width - m.offsetWidth - 6)) + 'px';
+    m.addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; const it = items.find(x => x !== '-' && x.id === b.id); this.closeMenu(); if (it) it.run(); });
+    this._menuOff = e => { if (!m.contains(e.target) && e.target !== anchor && !anchor.contains(e.target)) this.closeMenu(); }; setTimeout(() => document.addEventListener('mousedown', this._menuOff), 0);
+  },
+  closeMenu() { if (this._menuOff) { document.removeEventListener('mousedown', this._menuOff); this._menuOff = null; } if (this.el) for (const m of this.el.querySelectorAll('.nt-menu')) m.remove(); },
+  toggle(on) {
+    const want = on === undefined ? !this.el : !!on;
+    if (!want) { if (this.ALONE) return; /* app ghi chú riêng: cửa sổ này là cả app, không đóng */ if (this.el) { const r = this.el.getBoundingClientRect(), u = this.ui(); this.saveUi(u.max ? { open: false } : { open: false, x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height) }); this.flush(); this.closeMenu(); clearInterval(this._poll); this._poll = null; if (this._ro) { try { this._ro.disconnect(); } catch (e) { /* bỏ qua */ } this._ro = null; } NotesMap.detach(); this.el.remove(); this.el = null; this._shown = undefined; } return; }
+    if (this.el) { const t = this.el.querySelector('#ntText'); if (t && t.offsetParent) t.focus(); return; }
+    this.css(); const u = this.saveUi({ open: true }), w = document.createElement('div'); w.id = 'ntWin'; w.setAttribute('role', 'dialog'); w.setAttribute('aria-label', 'Ghi chú');
+    const TB = [['b', 'B', 'Đậm (Ctrl+B)', 'font-weight:800'], ['i', 'I', 'Nghiêng (Ctrl+I)', 'font-style:italic'], ['s', 'S', 'Gạch ngang', 'text-decoration:line-through'], ['hl', '▮', 'Tô sáng', 'color:var(--amber)'], '|', ['h', 'H', 'Tiêu đề (bấm lại để bỏ)', 'font-weight:800'], ['ul', '•', 'Danh sách gạch đầu dòng', ''], ['ol', '1.', 'Danh sách đánh số', ''], ['task', '☐', 'Danh sách việc cần làm (bấm tích được ở chế độ Xem)', ''], ['quote', '❝', 'Trích dẫn', ''], '|', ['link', '🔗', 'Chèn liên kết', ''], ['code', '&lt;/&gt;', 'Mã / số liệu', 'font-family:Consolas,monospace;font-size:11px'], ['table', '▦', 'Chèn bảng', ''], ['hr', '―', 'Đường kẻ ngang', ''], '|', ['time', '🕒', 'Chèn ngày giờ hiện tại', ''], ['ctx', '🎯', 'Chèn bối cảnh giao dịch lúc này: thời điểm, mã, khung, giá, vị thế đang mở', '']].filter(b => !(this.ALONE && b[0] === 'ctx'));
+    w.innerHTML = `<div class="nt-h" id="ntHead"><button class="btn btn-ghost" id="ntSideBtn" title="Ẩn / hiện danh sách trang (thêm chỗ để viết)">☰</button><b>Ghi chú</b><span class="muted" id="ntRepo" style="font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"></span><span class="sp"></span><button class="btn btn-ghost" id="ntSync" title="Kéo bản mới nhất từ GitHub và đẩy các thay đổi chưa lên">↻</button><button class="btn btn-ghost" id="ntCfgBtn" title="Kho GitHub và chìa khoá của ghi chú">⚙</button><button class="btn btn-ghost" id="ntMax" title="Phóng to / thu về cỡ cũ">⤢</button><button class="btn btn-ghost" id="ntX" title="Đóng cửa sổ ghi chú (nội dung đã được lưu)">✕</button></div>
+      <div id="ntCfg"></div>
+      <div class="nt-b"><div id="ntSide"><div id="ntSideTop"><input id="ntFind" type="search" placeholder="Tìm trong mọi trang…" autocomplete="off" spellcheck="false" title="Tìm theo tên trang và nội dung, không phân biệt hoa thường / dấu. Enter: tới chỗ khớp kế tiếp."><div id="ntSideBtns"><button class="btn btn-ghost" id="ntNew" title="Thêm trang mới: trang trống, mẫu có sẵn hoặc mindmap">+ Trang</button><button class="btn btn-ghost" id="ntToday" title="Mở (hoặc tạo) trang nhật ký của hôm nay">Hôm nay</button></div></div>
+          <div id="ntList"></div><select id="ntSort" title="Cách xếp các trang (trang ghim luôn ở trên)"><option value="name">Xếp theo tên</option><option value="at">Mới sửa lên trước</option></select></div>
+        <div id="ntMain"><div id="ntBar"><span id="ntName"></span><span id="ntModes"></span><button class="btn btn-ghost" id="ntPin" title="Ghim trang này lên đầu danh sách (đi theo trang sang máy khác)">★</button><button class="btn btn-ghost" id="ntMore" title="Đổi tên, xoá, tải về, chép, cỡ chữ">⋯</button></div>
+          <div id="ntConf"></div>
+          <div id="ntTools">${TB.map(b => (b === '|' ? '<span class="sep"></span>' : `<button id="ntT_${b[0]}" data-tool="${b[0]}" title="${b[2]}" style="${b[3]}">${b[1]}</button>`)).join('')}</div>
+          <div id="ntTblBar" style="display:none;"><span class="muted" style="font-size:11px;">Bảng:</span>${this.TBL_OPS.map(b => (b === '|' ? '<span class="sep"></span>' : `<button id="ntTb_${b[0]}" data-tbl="${b[0]}" title="${b[2]}">${b[1]}</button>`)).join('')}<span class="muted" style="font-size:11px;margin-left:4px;">Tab: ô kế · Enter: hàng dưới</span></div>
+          <div id="ntPanes"><textarea id="ntText" spellcheck="false" placeholder="Gõ ghi chú ở đây… Nội dung tự lưu. Dùng thanh công cụ phía trên để định dạng."></textarea><div id="ntView"></div>
+            <div id="ntMap" tabindex="0"><div id="ntMapBar"></div><div id="ntMapHint"></div></div></div></div></div>
+      <div id="ntStat"><span id="ntMsg"></span><span class="sp"></span><span id="ntCount"></span></div>`;
+    if (this.ALONE) w.classList.add('nt-alone'); if (this.sideHidden()) w.classList.add('nt-noside'); if (u.mono) w.classList.add('nt-mono');
+    document.body.appendChild(w); this.el = w; this.place(u);
+    const q = id => w.querySelector('#' + id), stop = e => e.stopPropagation();
+    for (const ev of ['keydown', 'keyup', 'keypress']) w.addEventListener(ev, e => { if (e.key === 'Escape' && ev === 'keydown') { if (w.querySelector('.nt-menu')) this.closeMenu(); else if (q('ntCfg').style.display === 'block') this.cfg(false); } stop(e); }); /* gõ trong cửa sổ không kích phím tắt của app */
+    q('ntText').addEventListener('input', () => { this.setBody(q('ntText').value); this.paintPreview(); });
+    q('ntText').addEventListener('keydown', e => this.onKey(e));
+    q('ntText').addEventListener('blur', () => { this.flush(); setTimeout(() => this.tblBar(), 0); });
+    q('ntText').addEventListener('paste', e => { try { this.tblPaste(e); } catch (er) { /* dán kiểu thường */ } });
+    for (const ev of ['keyup', 'mouseup', 'focus', 'input', 'touchend']) q('ntText').addEventListener(ev, () => this.tblBar());
+    q('ntTblBar').addEventListener('mousedown', e => { this._tblHold = Date.now() + 400; if (e.target.closest('button')) e.preventDefault(); }); /* giữ con trỏ trong ô soạn thảo */
+    q('ntTblBar').addEventListener('click', e => { const b = e.target.closest('[data-tbl]'); if (b) { const t = q('ntText'); if (document.activeElement !== t) t.focus(); this.tblDo(b.dataset.tbl); this._tblHold = 0; this.tblBar(); } });
+    q('ntTools').addEventListener('mousedown', e => { if (e.target.closest('button')) e.preventDefault(); }); /* giữ vùng chọn trong ô gõ */
+    q('ntTools').addEventListener('click', e => { const b = e.target.closest('[data-tool]'); if (b) this.tool(b.dataset.tool); });
+    q('ntView').addEventListener('change', e => { const c = e.target.closest('input[type=checkbox][data-line]'); if (c) this.toggleTask(+c.dataset.line); });
+    q('ntSideBtn').onclick = () => { const hide = !w.classList.contains('nt-noside'); w.classList.toggle('nt-noside', hide); this.saveUi(this.narrow() ? { sideN: !hide } : { side: !hide }); NotesMap.fitSoon(); };
+    q('ntX').onclick = () => this.toggle(false); q('ntSync').onclick = () => { clearTimeout(this._timer); this.pull(); }; /* kéo trước (thấy xung đột mà không phải thử ghi), xong thì pull() tự đẩy các trang chưa lên */
+    q('ntCfgBtn').onclick = () => this.cfg(); q('ntMax').onclick = () => { const cu = this.ui(); if (!cu.max) { const r = w.getBoundingClientRect(); this.saveUi({ x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height), max: true }); } else this.saveUi({ max: false }); this.place(this.ui()); NotesMap.fitSoon(); };
+    q('ntNew').onclick = () => this.menu('ntTplMenu', q('ntNew'), this.TEMPLATES.map(tp => ({ id: 'ntTpl_' + tp.id, k: tp.id, label: tp.label, hint: tp.hint, run: () => this.newFromTemplate(tp.id) })));
+    q('ntToday').onclick = () => this.openToday();
+    q('ntPin').onclick = () => { const n = this.cur(); if (n) this.setPin(!this.meta(this.data().pages[n].text).pin); };
+    q('ntMore').onclick = () => this.menu('ntMoreMenu', q('ntMore'), [
+      { id: 'ntRen', k: 'ren', label: 'Đổi tên trang…', run: () => { const c = this.cur(); if (!c) return; const n = prompt('Tên mới của trang:', c); if (n !== null) this.rename(n); } },
+      { id: 'ntDl', k: 'dl', label: 'Tải trang về máy (.md)', run: () => this.download() },
+      { id: 'ntCopy', k: 'copy', label: 'Chép toàn bộ trang', run: () => this.copyAll() }, '-',
+      { id: 'ntFsUp', k: 'fs+', label: 'Chữ to hơn', run: () => this.fontSize(1) }, { id: 'ntFsDown', k: 'fs-', label: 'Chữ nhỏ hơn', run: () => this.fontSize(-1) },
+      { id: 'ntMono', k: 'mono', label: (this.ui().mono ? '✓ ' : '') + 'Chữ đều nét trong ô soạn thảo', hint: 'các cột của bảng thẳng hàng ngay lúc soạn', run: () => { const on = !this.ui().mono; this.saveUi({ mono: on }); w.classList.toggle('nt-mono', on); } }, '-', /* (v219) mặc định tắt */
+      { id: 'ntDel', k: 'del', label: 'Xoá trang…', run: () => this.remove() }]);
+    q('ntModes').addEventListener('click', e => { const b = e.target.closest('[data-m]'); if (b) this.setMode(b.dataset.m); });
+    q('ntSort').value = u.sort === 'at' ? 'at' : 'name'; q('ntSort').onchange = () => { this.saveUi({ sort: q('ntSort').value }); this.paintList(); };
+    q('ntFind').addEventListener('input', () => { this._find = q('ntFind').value.trim(); this._hit = -1; this.paintList(); });
+    q('ntFind').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); this.findNext(); } else if (e.key === 'Escape' && q('ntFind').value) { q('ntFind').value = ''; this._find = ''; this.paintList(); e.stopPropagation(); } });
+    q('ntList').addEventListener('click', e => { const b = e.target.closest('.nt-p'); if (!b) return; this.flush(); this.data().cur = b.dataset.n; this.save(); this._hit = -1; this.render(); if (this._find) this.findNext(); if (this.narrow()) { w.classList.add('nt-noside'); this.saveUi({ sideN: false }); } /* màn hình hẹp: chọn trang xong thì danh sách tự thu lại */ });
+    q('ntConf').addEventListener('click', e => { const b = e.target.closest('[data-res]'); if (b) this.resolve(b.dataset.res); });
+    // kéo cửa sổ bằng thanh tiêu đề; nhớ vị trí + cỡ
+    q('ntHead').addEventListener('mousedown', e => { if (e.target.closest('button') || this.ui().max || this.ALONE) return; const r = w.getBoundingClientRect(), dx = e.clientX - r.left, dy = e.clientY - r.top; const mv = ev => { w.style.left = Math.min(Math.max(0, ev.clientX - dx), window.innerWidth - 80) + 'px'; w.style.top = Math.min(Math.max(0, ev.clientY - dy), window.innerHeight - 40) + 'px'; }; const up = () => { document.removeEventListener('mousemove', mv); document.removeEventListener('mouseup', up); const b = w.getBoundingClientRect(); this.saveUi({ x: Math.round(b.left), y: Math.round(b.top) }); }; document.addEventListener('mousemove', mv); document.addEventListener('mouseup', up); e.preventDefault(); });
+    q('ntHead').addEventListener('dblclick', e => { if (!e.target.closest('button') && !this.ALONE) q('ntMax').click(); });
+    if (typeof ResizeObserver !== 'undefined') { let t = null; this._ro = new ResizeObserver(() => { clearTimeout(t); t = setTimeout(() => { if (!this.el) return; if (!this.ui().max) { const b = w.getBoundingClientRect(); this.saveUi({ w: Math.round(b.width), h: Math.round(b.height) }); } NotesMap.resized(); }, 300); }); this._ro.observe(w); }
+    NotesMap.attach(q('ntMap'), q('ntMapBar'), q('ntMapHint'));
+    if (!this.names().length) { const d = this.data(); d.pages['Ghi chú'] = { text: '', sha: '', dirty: false, at: Date.now(), del: false, conflict: null }; d.cur = 'Ghi chú'; this.save(); }
+    this.fontSize(0); this.render(); this.pull();
+    this._poll = setInterval(() => { if (this.el && !document.hidden) this.pull(); }, this.PULL_MS);
+  },
+  narrow() { return this.ALONE && window.innerWidth < 700; }, /* điện thoại / cửa sổ hẹp của app ghi chú riêng: danh sách trang là ngăn trượt */
+  sideHidden() { const u = this.ui(); return this.narrow() ? u.sideN !== true : u.side === false; },
+  place(u) {
+    const w = this.el; if (!w) return;
+    if (this.ALONE) { w.style.cssText = 'left:0;top:0;width:100%;height:100%;resize:none;'; this.fontSize(0); return; }
+    if (u.max) { w.style.cssText = `left:6px;top:6px;width:${window.innerWidth - 12}px;height:${window.innerHeight - 12}px;resize:none;`; }
+    else { const W = Math.min(Math.max(460, u.w || 760), window.innerWidth - 16), H = Math.min(Math.max(300, u.h || 500), window.innerHeight - 16), x = Math.min(Math.max(8, u.x === null ? window.innerWidth - W - 24 : u.x), window.innerWidth - W - 8), y = Math.min(Math.max(8, u.y === null ? 70 : u.y), window.innerHeight - H - 8); w.style.cssText = `left:${x}px;top:${y}px;width:${W}px;height:${H}px;`; }
+    const mb = w.querySelector('#ntMax'); if (mb) { mb.textContent = u.max ? '⤡' : '⤢'; mb.title = u.max ? 'Thu về vị trí và cỡ trước đó' : 'Mở rộng ra hết cửa sổ app'; mb.classList.toggle('on', !!u.max); } /* (v211) nút đổi biểu tượng + chú thích theo trạng thái */
+    this.fontSize(0);
+  },
+  fontSize(d) { const u = this.ui(), fs = Math.min(20, Math.max(11, (+u.fs || 13.5) + d)); if (d) this.saveUi({ fs }); if (this.el) this.el.style.setProperty('--nt-fs', fs + 'px'); },
+  findNext() {
+    const qv = this._find; if (!qv || !this.el) return; const d = this.data();
+    let n = this.cur(); const hitsIn = name => this.findAll(this.meta(d.pages[name].text).body, qv);
+    let hits = n ? hitsIn(n) : [];
+    if (!hits.length) { const other = this.names().find(k => hitsIn(k).length); if (!other) return; d.cur = other; this.save(); this._hit = -1; this.render(); n = other; hits = hitsIn(n); }
+    this._hit = ((this._hit === undefined ? -1 : this._hit) + 1) % hits.length; const h = hits[this._hit];
+    if (this.mode() === 'view' || this.mode() === 'map') this.setMode(this.isMap() ? 'edit' : 'edit');
+    const t = this.ta(); if (!t) return; const keep = this.el.querySelector('#ntFind'); t.focus(); t.setSelectionRange(h[0], h[1]);
+    const before = t.value.slice(0, h[0]).split('\n').length - 1, lh = parseFloat(getComputedStyle(t).lineHeight) || 21; t.scrollTop = Math.max(0, before * lh - t.clientHeight / 3); if (keep) keep.focus();
+    this.paintStatus();
+  },
+  render() { if (!this.el) return; this._reload = true; this.paint(); },
+  paint() { if (!this.el) return; this.paintList(); this.paintPage(); this.paintStatus(); },
+  paintList() {
+    if (!this.el) return; const d = this.data(), cur = this.cur(), el = this.el.querySelector('#ntList'), qv = this._find || '', sort = this.ui().sort === 'at' ? 'at' : 'name';
+    let rows = this.names().map(n => { const p = d.pages[n], m = this.meta(p.text); return { n, p, m, hits: qv ? this.findAll(m.body, qv) : [], nameHit: qv ? this.fold(n).includes(this.fold(qv)) : true }; });
+    if (qv) rows = rows.filter(r => r.nameHit || r.hits.length);
+    rows.sort((a, b) => (b.m.pin - a.m.pin) || (sort === 'at' ? b.p.at - a.p.at : a.n.localeCompare(b.n, 'vi')));
+    const h = rows.length ? rows.map(r => { let snip = ''; if (qv && r.hits.length) { const [s, e] = r.hits[0], b = r.m.body; snip = `<small>${r.hits.length} chỗ · ${this.esc((s > 18 ? '…' : '') + b.slice(Math.max(0, s - 18), s))}<b style="color:var(--amber)">${this.esc(b.slice(s, e))}</b>${this.esc(b.slice(e, e + 24).split('\n')[0])}</small>`; }
+      return `<button class="nt-p${r.n === cur ? ' on' : ''}" data-n="${this.esc(r.n)}" title="${this.esc(r.n)}${r.p.conflict ? ' — có xung đột cần chọn' : r.p.dirty ? ' — có thay đổi chưa lên GitHub' : ''}${r.m.pin ? ' · đã ghim' : ''}${r.m.map ? ' · mindmap' : ''}">${r.p.conflict ? '⚠ ' : r.p.dirty ? '• ' : ''}${r.m.pin ? '★ ' : ''}${r.m.map ? '◈ ' : ''}${this.esc(r.n)}${snip}</button>`; }).join('') : `<div class="nt-none">${qv ? 'Không trang nào khớp “' + this.esc(qv) + '”.' : 'Chưa có trang nào.'}</div>`;
+    if (el.innerHTML !== h) el.innerHTML = h;
+  },
+  paintPreview() { if (!this.el) return; const m = this.mode(); if (m !== 'split' && m !== 'view') return; const v = this.el.querySelector('#ntView'), b = this.body(); clearTimeout(this._pvT); const go = () => { if (!this.el) return; const h = b.trim() ? this.md(b) : '<p class="nt-empty">Trang còn trống.</p>'; if (v.innerHTML !== h) v.innerHTML = h; }; if (b.length > 60000 && m === 'split') this._pvT = setTimeout(go, 350); else go(); },
+  paintPage() {
+    if (!this.el) return; const d = this.data(), n = this.cur(), p = n ? d.pages[n] : null, q = id => this.el.querySelector('#' + id), t = q('ntText');
+    const mt = p ? this.meta(p.text) : { pin: false, map: false, body: '' }, mode = p ? this.mode() : 'edit';
+    q('ntName').textContent = n || '(chưa có trang)'; q('ntName').title = n || ''; q('ntRepo').textContent = this.token() ? '· ' + d.repo : '· chỉ trên máy này';
+    q('ntPin').disabled = !p; q('ntPin').classList.toggle('on', !!mt.pin); q('ntMore').disabled = !p; t.disabled = !p;
+    const modes = mt.map ? [['map', 'Sơ đồ', 'Sửa trực tiếp trên sơ đồ'], ['edit', 'Dàn ý', 'Sửa dạng văn bản: mỗi dòng “- ” là một nhánh, thụt 2 dấu cách là nhánh con']] : [['edit', 'Soạn', 'Chỉ ô soạn thảo'], ['split', 'Song song', 'Soạn bên trái, xem trước bên phải'], ['view', 'Xem', 'Bản đã định dạng; ô việc cần làm bấm tích được'], ['map', 'Sơ đồ', 'Xem trang này dưới dạng mindmap (chỉ xem), dựng từ tiêu đề và gạch đầu dòng']];
+    const mh = modes.map(x => `<button id="ntMode_${x[0]}" data-m="${x[0]}" class="${x[0] === mode ? 'on' : ''}" title="${x[2]}">${x[1]}</button>`).join(''); if (q('ntModes').innerHTML !== mh) q('ntModes').innerHTML = mh;
+    const showT = mode === 'edit' || mode === 'split', showV = mode === 'split' || mode === 'view', showM = mode === 'map';
+    t.style.display = showT ? '' : 'none'; q('ntView').style.display = showV ? '' : 'none'; q('ntMap').style.display = showM ? '' : 'none'; q('ntTools').style.display = showT && !mt.map ? '' : 'none'; q('ntPanes').className = mode === 'split' ? 'split' : '';
+    if (this._reload || this._shown !== n) { if (document.activeElement !== t || this._shown !== n || !p || !p.dirty) { const v = mt.body; if (t.value !== v) { const s = t.selectionStart, e = t.selectionEnd, same = this._shown === n; t.value = v; if (same) { try { t.setSelectionRange(Math.min(s, v.length), Math.min(e, v.length)); } catch (er) { /* bỏ qua */ } } else t.scrollTop = 0; } } this._shown = n; this._reload = false; }
+    if (showV) this.paintPreview();
+    if (showM) NotesMap.show(n, mt.body, !!mt.map && !(p && p.conflict)); else NotesMap.hide();
+    const c = q('ntConf');
+    if (p && p.conflict) { c.style.display = 'block'; const h = `<b>Trang này đã được sửa ở máy khác</b> trong lúc máy này cũng có thay đổi chưa lên GitHub. App không tự đè bên nào. Bản trên GitHub dài ${p.conflict.text.length.toLocaleString('vi-VN')} ký tự, bản máy này ${p.text.length.toLocaleString('vi-VN')} ký tự.<br><button class="btn btn-ghost" id="ntResTheirs" data-res="theirs" title="Bỏ thay đổi của máy này, lấy bản trên GitHub">Dùng bản trên GitHub</button><button class="btn btn-ghost" id="ntResMine" data-res="mine" title="Ghi đè bản trên GitHub bằng bản của máy này (bản kia vẫn còn trong lịch sử của kho)">Giữ bản máy này</button><button class="btn btn-primary" id="ntResBoth" data-res="both" title="Không mất gì: trang này lấy bản trên GitHub, bản của máy này thành một trang riêng">Giữ cả hai</button>`; if (c.innerHTML !== h) c.innerHTML = h; }
+    else if (c.style.display !== 'none') { c.style.display = 'none'; c.innerHTML = ''; }
+  },
+  paintStatus() {
+    if (!this.el) return; const d = this.data(), n = this.cur(), p = n ? d.pages[n] : null, q = id => this.el.querySelector('#' + id), tm = ms => new Date(ms).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
+    const pend = Object.keys(d.pages).filter(k => (d.pages[k].dirty || d.pages[k].del) && !d.pages[k].conflict).length, conf = Object.keys(d.pages).filter(k => d.pages[k].conflict).length;
+    let m, cls = 'muted';
+    if (conf) { m = `⚠ ${conf} trang có xung đột — mở trang đó để chọn`; cls = 'amber'; }
+    else if (this._net) { m = this._net + (pend ? ` · ${pend} trang chưa lên GitHub` : ''); cls = this.token() ? 'red' : 'amber'; }
+    else if (!this.token()) { m = 'Chưa nhập chìa khoá — ghi chú chỉ nằm trên máy này (bấm ⚙)'; cls = 'amber'; }
+    else if (pend) m = this._busy ? 'Đang lưu lên GitHub…' : `Đã lưu trên máy · ${pend} trang đang chờ lên GitHub`;
+    else m = `✓ Đã lưu lên GitHub${this._pushedAt ? ' lúc ' + tm(this._pushedAt) : this._pulledAt ? ' · đồng bộ lúc ' + tm(this._pulledAt) : ''}`;
+    const e = q('ntMsg'); if (e.textContent !== m) e.textContent = m; if (e.className !== cls) e.className = cls;
+    let c = ''; if (p) { const b = this.meta(p.text).body, words = (b.trim().match(/\S+/g) || []).length; c = `${words.toLocaleString('vi-VN')} từ · ${b.length.toLocaleString('vi-VN')} ký tự`; if (this._find) { const h = this.findAll(b, this._find).length; c = (h ? `${Math.max(1, (this._hit || 0) + 1)}/${h} chỗ khớp · ` : 'không khớp · ') + c; } }
+    if (q('ntCount').textContent !== c) q('ntCount').textContent = c;
+  },
+  cfg(on) {
+    if (!this.el) return; const box = this.el.querySelector('#ntCfg'), show = on === undefined ? box.style.display !== 'block' : !!on; box.style.display = show ? 'block' : 'none'; if (!show) { box.innerHTML = ''; return; }
+    const d = this.data(), has = !!this.token();
+    box.innerHTML = `<b>Kho GitHub chứa ghi chú</b> <span class="muted">(dạng chủ/tên, kho riêng tư)</span><input id="ntRepoIn" class="mono" value="${this.esc(d.repo)}" autocomplete="off" spellcheck="false">
+      <b>Chìa khoá của ghi chú</b> — ${has ? '<span class="green">máy này đang có chìa khoá</span>' : '<span class="amber">chưa có</span>'}<input id="ntTokIn" class="mono" type="password" placeholder="${has ? 'dán chìa khoá mới để thay (để trống = giữ nguyên)' : 'dán chìa khoá vào đây'}" autocomplete="off" spellcheck="false">
+      <div class="muted" style="margin-bottom:8px;">Tạo ở GitHub › Settings › Developer settings › <b>Fine-grained tokens</b>: Repository access = <b>Only select repositories</b> → chọn đúng kho ghi chú · Permissions › <b>Contents: Read and write</b> · đặt hạn dùng. Chìa khoá chỉ lưu trên máy này, không nằm trong file Sao lưu, chỉ gửi tới api.github.com; Trợ lý AI không đọc được. Đây <b>không phải</b> chìa khoá của mục “Cập nhật từ GitHub” (chìa khoá đó chỉ-đọc và dành cho kho app). Đừng ghi API Key hay mật khẩu vào ghi chú.</div>
+      <button class="btn btn-primary" id="ntCfgSave">Lưu &amp; đồng bộ</button><button class="btn btn-ghost" id="ntTokDel" ${has ? '' : 'disabled'} title="Xoá chìa khoá khỏi máy này. Ghi chú đã có vẫn nằm trên máy và trên GitHub.">Xoá chìa khoá khỏi máy này</button><button class="btn btn-ghost" id="ntCfgNo">Đóng</button>`;
+    const q = id => box.querySelector('#' + id);
+    q('ntCfgNo').onclick = () => this.cfg(false);
+    q('ntTokDel').onclick = () => { if (!confirm('Xoá chìa khoá ghi chú khỏi máy này?\n\nGhi chú vẫn còn trên máy và trên GitHub; máy này sẽ không đồng bộ nữa cho tới khi nhập lại chìa khoá.')) return; this.setToken(''); this._net = ''; this.cfg(false); this.paint(); };
+    q('ntCfgSave').onclick = () => {
+      const repo = q('ntRepoIn').value.trim(), tok = q('ntTokIn').value.trim();
+      if (!this.repoOk(repo)) { Notify.error('Ghi chú: tên kho phải dạng chủ/tên, ví dụ thuanhoadn/BN_notes'); return; }
+      if (tok && !/^[A-Za-z0-9_]{20,255}$/.test(tok)) { Notify.error('Ghi chú: chìa khoá trông không đúng (chỉ gồm chữ, số, gạch dưới)'); return; }
+      if (repo !== d.repo) { if (Object.keys(d.pages).some(k => d.pages[k].sha) && !confirm(`Đổi kho từ ${d.repo} sang ${repo}?\n\nCác trang đang có trên máy sẽ được đẩy sang kho mới như trang mới (trang trùng tên ở kho mới sẽ hiện xung đột để bạn chọn).`)) return; for (const k of Object.keys(d.pages)) { const p = d.pages[k]; if (p.del) delete d.pages[k]; else { p.sha = ''; p.dirty = true; p.conflict = null; } } d.repo = repo; this.save(); }
+      if (tok) this.setToken(tok);
+      this._net = ''; this.cfg(false); this.paint(); this.pull();
+    };
+  },
+  wire() {
+    const b = document.getElementById('btnNotes'); if (b) b.onclick = () => this.toggle();
+    // (v218) quay lại cửa sổ / có mạng lại → kéo ngay, không chờ nhịp 10 giây (chỉ khi cửa sổ ghi chú đang mở)
+    const back = () => { if (this.el && !document.hidden && Date.now() - (this._pulledAt || 0) > 3000) this.pull(); };
+    document.addEventListener('visibilitychange', back); window.addEventListener('focus', back); window.addEventListener('online', back);
+    if (this.ALONE) { window.addEventListener('pagehide', () => { try { this.flush(); } catch (e) { /* bỏ qua */ } }); window.addEventListener('resize', () => { if (this.el) NotesMap.resized(); }); this.toggle(true); return; }
+    window.addEventListener('beforeunload', () => { try { clearTimeout(this._timer); } catch (e) { /* bỏ qua */ } }); /* nội dung đã nằm trong trình duyệt; phần chưa lên GitHub sẽ đẩy ở lần mở cửa sổ ghi chú kế tiếp */
+    if (this.ui().open) setTimeout(() => { try { this.toggle(true); } catch (e) { /* cửa sổ ghi chú lỗi không được chặn app */ } }, 1500);
+  }
+};
+
+/* ═════════════════════════════════════════════════════════════════════════════════════
+   (v210) MINDMAP của Ghi chú — NotesMap. Vẽ bằng SVG ngay trong cửa sổ ghi chú, không thư viện ngoài.
+   DỮ LIỆU: một trang mindmap vẫn là file .md thường (dòng đầu <!-- mindmap -->): "# Ý chính" là gốc, mỗi dòng "- " là một nhánh, thụt 2 dấu cách là nhánh con
+     → đọc / sửa được trên github.com và ở chế độ "Dàn ý". Mọi thay đổi trên sơ đồ được ghi lại thành dàn ý rồi đi qua Notes.setBody (lưu máy + đẩy GitHub như trang thường).
+   TRANG THƯỜNG cũng xem được dạng sơ đồ (CHỈ XEM): cây dựng từ tiêu đề (#, ##, …) và gạch đầu dòng.
+   THAO TÁC (trang mindmap): bấm chọn · bấm đúp / F2 sửa chữ · Tab thêm nhánh con · Enter thêm nhánh ngang hàng · Delete xoá · Space thu / mở · mũi tên di chuyển ·
+     Alt+↑/↓ đổi thứ tự · kéo một nhánh thả vào nhánh khác để chuyển · Ctrl+Z / Ctrl+Y hoàn tác · kéo nền để dời, lăn chuột để phóng · xuất ảnh PNG.
+   Trạng thái thu gọn và vị trí nhìn chỉ nằm trong bộ nhớ (không ghi vào file). Không timer; chỉ vẽ lại khi có thay đổi.
+   ═════════════════════════════════════════════════════════════════════════════════════ */
+const NotesMap = {
+  PAL: ['#f0b90b', '#0ecb81', '#4f8cff', '#f6465d', '#b9a2ff', '#ff9500', '#2bd4c4', '#e879c6'],
+  FONT: '13px "Segoe UI", system-ui, sans-serif', FONT_ROOT: '600 15px "Segoe UI", system-ui, sans-serif', GX: 46, GY: 8, MAXW: 270,
+  box: null, bar: null, hint: null, root: null, sel: null, v: { x: 0, y: 0, k: 1 }, page: '', src: null, editable: false, undo: [], redo: [], _ctx: null, _fitted: false,
+
+  // ── chữ ⇄ cây ──
+  parse(body, title) { // trang mindmap: gốc = "# …" đầu tiên (không có thì tên trang); nhánh = các dòng danh sách theo độ thụt
+    const root = { t: title || 'Ý chính', c: [] }, st = [{ lv: -1, n: root }]; let gotTitle = false;
+    for (const raw of String(body).replace(/\r\n?/g, '\n').split('\n')) {
+      if (!raw.trim()) continue; let m;
+      if (!gotTitle && (m = /^#{1,6}\s+(.*)$/.exec(raw))) { root.t = m[1].trim() || root.t; gotTitle = true; continue; }
+      let lv, text; if ((m = /^(\s*)(?:[-*+]|\d{1,3}[.)])\s+(.*)$/.exec(raw))) { lv = Math.floor(m[1].replace(/\t/g, '  ').length / 2); text = m[2]; } else { lv = 0; text = raw.replace(/^#{1,6}\s+/, '').trim(); }
+      while (st.length > 1 && st[st.length - 1].lv >= lv) st.pop();
+      if (!text.trim()) continue; /* gạch đầu dòng còn trống (đang gõ dở ở Dàn ý) không thành nhánh */
+      const n = { t: text.trim(), c: [] }; st[st.length - 1].n.c.push(n); st.push({ lv: Math.min(lv, st[st.length - 1].lv + 1), n });
+    }
+    return root;
+  },
+  parseDoc(body, title) { // trang thường (chỉ xem): tiêu đề cấp k ở độ sâu k, gạch đầu dòng nằm dưới tiêu đề gần nhất
+    const root = { t: title || 'Trang', c: [] }, st = [{ d: 0, n: root }]; let hd = 0, fence = false;
+    for (const raw of String(body).replace(/\r\n?/g, '\n').split('\n')) {
+      if (/^```/.test(raw)) { fence = !fence; continue; } if (fence || !raw.trim()) continue; let m, d, text;
+      if ((m = /^(#{1,6})\s+(.*)$/.exec(raw))) { d = m[1].length; hd = d; text = m[2]; }
+      else if ((m = /^(\s*)(?:[-*+]|\d{1,3}[.)])\s+(?:\[[ xX]\]\s+)?(.*)$/.exec(raw))) { d = hd + 1 + Math.floor(m[1].replace(/\t/g, '  ').length / 2); text = m[2]; }
+      else continue;
+      text = text.replace(/\*\*|~~|==|`/g, '').replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').trim(); if (!text) continue;
+      while (st.length > 1 && st[st.length - 1].d >= d) st.pop();
+      const n = { t: text, c: [] }; st[st.length - 1].n.c.push(n); st.push({ d, n });
+    }
+    if (root.c.length === 1 && root.c[0].c.length) { const only = root.c[0]; return { t: only.t, c: only.c }; } /* trang có đúng một tiêu đề lớn → lấy nó làm gốc */
+    return root;
+  },
+  serialize(root) { const one = s => String(s).replace(/\s*\n\s*/g, ' ').trim(); let out = `# ${one(root.t) || 'Ý chính'}\n\n`; (function rec(L, d) { for (const n of L) { out += `${'  '.repeat(d)}- ${one(n.t) || '…'}\n`; rec(n.c, d + 1); } })(root.c, 0); return out; },
+
+  // ── bố cục ──
+  tw(t, root) { if (!this._ctx) this._ctx = document.createElement('canvas').getContext('2d'); this._ctx.font = root ? this.FONT_ROOT : this.FONT; return this._ctx.measureText(t).width; },
+  fit1(t, root) { let s = String(t); const max = this.MAXW - 24; if (this.tw(s, root) <= max) return s; while (s.length > 1 && this.tw(s + '…', root) > max) s = s.slice(0, -1); return s + '…'; },
+  layout() {
+    const R = this.root; if (!R) return; const all = []; let k = 0;
+    const prep = (n, p, depth, col) => { n._p = p; n._depth = depth; n._k = col; n._lab = this.fit1(n.t || '…', depth === 0); n.w = Math.max(depth === 0 ? 80 : 46, Math.ceil(this.tw(n._lab, depth === 0)) + (depth === 0 ? 34 : 24)); n.h = depth === 0 ? 42 : 30; all.push(n); n.c.forEach((c, i) => prep(c, n, depth + 1, depth === 0 ? i % this.PAL.length : col)); };
+    prep(R, null, 0, 0); void k;
+    const sub = n => { n._h = n.c.length && !n._col ? Math.max(n.h, n.c.reduce((a, c) => a + sub(c), 0) + this.GY * (n.c.length - 1)) : n.h; return n._h; };
+    R.c.forEach(sub);
+    const total = R.c.reduce((a, c) => a + c._h, 0); let acc = 0; const right = [], left = [];
+    for (const c of R.c) { if (R.c.length <= 3 || acc < total / 2) { right.push(c); acc += c._h; } else left.push(c); }
+    R.x = -R.w / 2; R.y = -R.h / 2; R._d = 0;
+    const place = (n, edge, top, dir) => { n._d = dir; n.x = dir > 0 ? edge : edge - n.w; n.y = top + n._h / 2 - n.h / 2; if (!n.c.length || n._col) return; const tot = n.c.reduce((a, c) => a + c._h, 0) + this.GY * (n.c.length - 1); let cy = top + (n._h - tot) / 2; for (const c of n.c) { place(c, dir > 0 ? n.x + n.w + this.GX : n.x - this.GX, cy, dir); cy += c._h + this.GY; } };
+    for (const [list, dir] of [[right, 1], [left, -1]]) { const tot = list.reduce((a, c) => a + c._h, 0) + (this.GY + 6) * Math.max(0, list.length - 1); let cy = -tot / 2; for (const c of list) { place(c, dir > 0 ? R.x + R.w + this.GX + 8 : R.x - this.GX - 8, cy, dir); cy += c._h + this.GY + 6; } }
+    this._all = all;
+  },
+  visible() { const out = []; (function rec(n) { out.push(n); if (!n._col) n.c.forEach(rec); })(this.root); return out; },
+  bbox() { let a = Infinity, b = Infinity, c = -Infinity, d = -Infinity; for (const n of this.visible()) { a = Math.min(a, n.x - 14); b = Math.min(b, n.y); c = Math.max(c, n.x + n.w + 14); d = Math.max(d, n.y + n.h); } return { x: a, y: b, w: c - a, h: d - b }; },
+  count(n) { let k = 0; (function rec(x) { for (const c of x.c) { k++; rec(c); } })(n); return k; },
+
+  // ── vẽ ──
+  svg(forExport) {
+    const E = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'), vis = this.visible(), P = [], N = [];
+    for (const n of vis) {
+      const col = this.PAL[n._k % this.PAL.length], root = n._depth === 0, selc = !forExport && n === this.sel;
+      if (n._p) { const p = n._p, d = n._d, x1 = d > 0 ? p.x + p.w : p.x, y1 = p.y + p.h / 2, x2 = d > 0 ? n.x : n.x + n.w, y2 = n.y + n.h / 2, mx = (x1 + x2) / 2; P.push(`<path d="M${x1.toFixed(1)},${y1.toFixed(1)} C${mx.toFixed(1)},${y1.toFixed(1)} ${mx.toFixed(1)},${y2.toFixed(1)} ${x2.toFixed(1)},${y2.toFixed(1)}" fill="none" stroke="${col}" stroke-opacity=".75" stroke-width="${n._depth === 1 ? 2.4 : 1.6}"/>`); }
+      const fill = root ? '#f0b90b' : n._depth === 1 ? col + '2e' : '#1a2130', stroke = selc ? '#ffffff' : root ? '#f0b90b' : n._depth === 1 ? col : '#2f3850', tc = root ? '#10141c' : '#e6e9ef';
+      let g = `<g class="nm-n" data-i="${vis.indexOf(n)}" transform="translate(${n.x.toFixed(1)},${n.y.toFixed(1)})"><title>${E(n.t)}</title><rect width="${n.w}" height="${n.h}" rx="${root ? 12 : 8}" fill="${fill}" stroke="${stroke}" stroke-width="${selc ? 2.2 : 1.2}"/><text x="${n.w / 2}" y="${n.h / 2}" text-anchor="middle" dominant-baseline="central" fill="${tc}" font-family="Segoe UI, system-ui, sans-serif" font-size="${root ? 15 : 13}" font-weight="${root ? 600 : 400}">${E(n._lab)}</text></g>`;
+      if (n.c.length && !root) { const cx = n._d > 0 ? n.w + 10 : -10; g += `<g class="nm-t" data-i="${vis.indexOf(n)}" transform="translate(${(n.x + cx).toFixed(1)},${(n.y + n.h / 2).toFixed(1)})"><circle r="8" fill="#0f131c" stroke="${col}" stroke-width="1.2"/><text text-anchor="middle" dominant-baseline="central" fill="${col}" font-family="Segoe UI, system-ui, sans-serif" font-size="${n._col ? 9.5 : 13}" font-weight="700">${n._col ? this.count(n) : '−'}</text></g>`; }
+      N.push(g);
+    }
+    if (forExport) { const b = this.bbox(), pad = 28; return { w: Math.ceil(b.w + pad * 2), h: Math.ceil(b.h + pad * 2), text: `<svg xmlns="http://www.w3.org/2000/svg" width="${Math.ceil(b.w + pad * 2)}" height="${Math.ceil(b.h + pad * 2)}" viewBox="${(b.x - pad).toFixed(1)} ${(b.y - pad).toFixed(1)} ${(b.w + pad * 2).toFixed(1)} ${(b.h + pad * 2).toFixed(1)}"><rect x="${(b.x - pad).toFixed(1)}" y="${(b.y - pad).toFixed(1)}" width="100%" height="100%" fill="#0f131c"/>${P.join('')}${N.join('')}</svg>` }; }
+    return `<svg xmlns="http://www.w3.org/2000/svg"><g id="ntMapG" transform="translate(${this.v.x.toFixed(1)},${this.v.y.toFixed(1)}) scale(${this.v.k.toFixed(4)})">${P.join('')}${N.join('')}</g></svg>`;
+  },
+  draw() {
+    if (!this.box || !this.root) return; this.layout(); this._vis = this.visible(); const old = this.box.querySelector('svg'), tmp = document.createElement('div'); tmp.innerHTML = this.svg(false); const s = tmp.firstChild;
+    if (old) old.replaceWith(s); else this.box.insertBefore(s, this.box.firstChild);
+    this.paintBar();
+  },
+  applyView() { const g = this.box && this.box.querySelector('#ntMapG'); if (g) g.setAttribute('transform', `translate(${this.v.x.toFixed(1)},${this.v.y.toFixed(1)}) scale(${this.v.k.toFixed(4)})`); this.placeEdit(); },
+  fit() { if (!this.box || !this.root) return; this.layout(); const b = this.bbox(), W = this.box.clientWidth, H = this.box.clientHeight; if (!(W > 20 && H > 20)) return; const k = Math.min(1.15, Math.max(0.2, Math.min((W - 40) / b.w, (H - 70) / b.h))); this.v = { k, x: W / 2 - (b.x + b.w / 2) * k, y: (H - 30) / 2 - (b.y + b.h / 2) * k }; this._fitted = true; this.applyView(); },
+  fitSoon() { setTimeout(() => { if (this.box && this.box.style.display !== 'none') this.fit(); }, 60); },
+  resized() { if (this.box && this.box.style.display !== 'none' && this.root && !this._fitted) this.fit(); },
+  zoom(f, cx, cy) { const W = this.box.clientWidth, H = this.box.clientHeight; if (cx === undefined) { cx = W / 2; cy = H / 2; } const k = Math.min(2.5, Math.max(0.15, this.v.k * f)), r = k / this.v.k; this.v = { k, x: cx - (cx - this.v.x) * r, y: cy - (cy - this.v.y) * r }; this.applyView(); },
+  reveal(n) { if (!this.box || !n) return; const W = this.box.clientWidth, H = this.box.clientHeight, x = n.x * this.v.k + this.v.x, y = n.y * this.v.k + this.v.y, w = n.w * this.v.k, h = n.h * this.v.k; let dx = 0, dy = 0; if (x < 12) dx = 12 - x; else if (x + w > W - 12) dx = W - 12 - x - w; if (y < 12) dy = 12 - y; else if (y + h > H - 48) dy = H - 48 - y - h; if (dx || dy) { this.v.x += dx; this.v.y += dy; this.applyView(); } },
+  paintBar() {
+    if (!this.bar) return; const ed = this.editable, s = this.sel, isRoot = !s || !s._p;
+    const B = [['Add', '+ Con', 'Thêm nhánh con cho ô đang chọn (Tab)', !ed || !s], ['Sib', '+ Ngang', 'Thêm nhánh ngang hàng (Enter)', !ed || isRoot], ['Ren', '✎', 'Sửa chữ của ô đang chọn (F2 hoặc bấm đúp)', !ed || !s], ['Del', '🗑', 'Xoá ô đang chọn và các nhánh con của nó (Delete)', !ed || isRoot], '|', ['Undo', '↶', 'Hoàn tác (Ctrl+Z)', !ed || !this.undo.length], ['Redo', '↷', 'Làm lại (Ctrl+Y)', !ed || !this.redo.length], '|', ['Out', '−', 'Thu nhỏ', false], ['In', '+', 'Phóng to', false], ['Fit', '⤢', 'Vừa khung nhìn', false], ['All', '☰', 'Mở hết / thu hết các nhánh', false], '|', ['Png', '⬇ PNG', 'Tải sơ đồ về máy dạng ảnh PNG', false]];
+    const h = B.map(b => (b === '|' ? '<span class="sep"></span>' : `<button id="ntMap${b[0]}" data-a="${b[0]}" title="${b[2]}"${b[3] ? ' disabled' : ''}>${b[1]}</button>`)).join(''); if (this.bar.innerHTML !== h) this.bar.innerHTML = h;
+    const ht = ed ? 'Tab: nhánh con · Enter: ngang hàng · F2: sửa · Delete: xoá · kéo nhánh để chuyển' : 'Chế độ chỉ xem (dựng từ tiêu đề và gạch đầu dòng). Muốn sửa bằng sơ đồ: + Trang › Mindmap.'; if (this.hint.textContent !== ht) this.hint.textContent = ht;
+  },
+
+  // ── gắn vào cửa sổ ──
+  attach(box, bar, hint) {
+    this.box = box; this.bar = bar; this.hint = hint; this.root = null; this.src = null; this.page = ''; this.sel = null; this.undo = []; this.redo = [];
+    const nodeAt = e => { const g = e.target.closest && e.target.closest('.nm-n, .nm-t'); if (!g || !this._vis) return null; return { n: this._vis[+g.dataset.i], tog: g.classList.contains('nm-t') }; };
+    bar.addEventListener('mousedown', e => e.stopPropagation());
+    bar.addEventListener('click', e => { const b = e.target.closest('[data-a]'); if (!b || b.disabled) return; this.act(b.dataset.a); if (!this._edit) box.focus(); });
+    box.addEventListener('wheel', e => { if (!this.root) return; e.preventDefault(); const r = box.getBoundingClientRect(); this.zoom(e.deltaY < 0 ? 1.12 : 1 / 1.12, e.clientX - r.left, e.clientY - r.top); }, { passive: false });
+    box.addEventListener('mousedown', e => {
+      if (e.button !== 0 || e.target.closest('#ntMapBar') || e.target.id === 'ntMapEdit') return; this.commitEdit(); box.focus();
+      const hit = nodeAt(e), sx = e.clientX, sy = e.clientY, v0 = { x: this.v.x, y: this.v.y }; let moved = false, drag = null;
+      if (hit && hit.tog) { hit.n._col = !hit.n._col; this.sel = hit.n; this.draw(); e.preventDefault(); return; }
+      if (hit) { const now = Date.now(), dbl = this._lastHit && this._lastHit.n === hit.n && now - this._lastHit.at < 400; this._lastHit = { n: hit.n, at: now }; this.sel = hit.n; this.draw(); if (dbl && this.editable) { this._lastHit = null; e.preventDefault(); this.startEdit(); return; } } /* bấm đúp tự nhận ở đây: sơ đồ được vẽ lại sau lần bấm đầu nên sự kiện dblclick của trình duyệt không đáng tin */
+      const mv = ev => { const dx = ev.clientX - sx, dy = ev.clientY - sy; if (!moved && Math.abs(dx) + Math.abs(dy) < 6) return; moved = true;
+        if (hit && this.editable && hit.n._p) { drag = hit.n; box.style.cursor = 'copy'; const t = document.elementFromPoint(ev.clientX, ev.clientY), g = t && t.closest ? t.closest('.nm-n') : null; this._drop = g ? this._vis[+g.dataset.i] : null; for (const r of box.querySelectorAll('.nm-n rect')) r.setAttribute('stroke-dasharray', ''); if (g && this.canDrop(drag, this._drop)) g.querySelector('rect').setAttribute('stroke-dasharray', '5 3'); }
+        else { box.classList.add('pan'); this.v.x = v0.x + dx; this.v.y = v0.y + dy; this._fitted = false; this.applyView(); } };
+      const up = () => { document.removeEventListener('mousemove', mv); document.removeEventListener('mouseup', up); box.classList.remove('pan'); box.style.cursor = ''; if (drag && this.canDrop(drag, this._drop)) this.move(drag, this._drop); else if (drag) this.draw(); this._drop = null; };
+      document.addEventListener('mousemove', mv); document.addEventListener('mouseup', up); e.preventDefault();
+    });
+    box.addEventListener('keydown', e => this.key(e));
+    // (v218) cảm ứng: một ngón kéo nền, hai ngón phóng to / thu nhỏ (chạm vào ô vẫn chọn / sửa như bấm chuột)
+    let tp = null; const mid = t => { const r = box.getBoundingClientRect(); return { x: (t[0].clientX + t[1].clientX) / 2 - r.left, y: (t[0].clientY + t[1].clientY) / 2 - r.top, d: Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY) || 1 }; };
+    box.addEventListener('touchstart', e => { if (!this.root || e.target.closest('#ntMapBar') || e.target.id === 'ntMapEdit') { tp = null; return; } const t = e.touches; if (t.length === 1) tp = { m: 1, x: t[0].clientX, y: t[0].clientY, vx: this.v.x, vy: this.v.y, mv: false }; else if (t.length === 2) tp = Object.assign({ m: 2 }, mid(t)); }, { passive: true });
+    box.addEventListener('touchmove', e => { if (!tp) return; const t = e.touches;
+      if (tp.m === 1 && t.length === 1) { const dx = t[0].clientX - tp.x, dy = t[0].clientY - tp.y; if (!tp.mv && Math.abs(dx) + Math.abs(dy) < 8) return; tp.mv = true; e.preventDefault(); this.v.x = tp.vx + dx; this.v.y = tp.vy + dy; this._fitted = false; this.applyView(); }
+      else if (tp.m === 2 && t.length === 2) { e.preventDefault(); const c = mid(t); this.zoom(c.d / tp.d, c.x, c.y); tp.d = c.d; } }, { passive: false });
+    box.addEventListener('touchend', () => { tp = null; }); box.addEventListener('touchcancel', () => { tp = null; });
+  },
+  detach() { this.box = null; this.bar = null; this.hint = null; this.root = null; this.sel = null; this._edit = null; },
+  hide() { if (this._edit) this.commitEdit(); },
+  show(page, body, editable) {
+    if (!this.box) return; const fresh = this.page !== page || this.editable !== editable;
+    if (fresh || body !== this.src) { // trang khác, hoặc nội dung đổi từ nơi khác (ô Dàn ý, máy khác) → dựng lại cây
+      const keepCol = !fresh && this.root ? this.collapsedPaths() : null, selPath = !fresh && this.sel ? this.pathOf(this.sel) : null;
+      this.page = page; this.editable = editable; this.src = body; this.root = editable ? this.parse(body, page) : this.parseDoc(body, page);
+      if (keepCol) this.restoreCollapsed(keepCol); this.sel = (selPath && this.byPath(selPath)) || this.root; if (fresh) { this.undo = []; this.redo = []; this._fitted = false; }
+    }
+    this.draw(); if (!this._fitted) this.fit();
+  },
+  pathOf(n) { const p = []; while (n && n._p) { p.unshift(n._p.c.indexOf(n)); n = n._p; } return p; },
+  byPath(p) { let n = this.root; for (const i of p) { if (!n || !n.c[i]) return null; n = n.c[i]; } return n; },
+  collapsedPaths() { const out = []; this.layout(); for (const n of this._all) if (n._col) out.push(this.pathOf(n).join('.')); return out; },
+  restoreCollapsed(L) { this.layout(); for (const s of L) { const n = this.byPath(s === '' ? [] : s.split('.').map(Number)); if (n && n.c.length) n._col = true; } },
+
+  // ── sửa ──
+  commit(before) { // before: dàn ý trước khi đổi (để hoàn tác)
+    const now = this.serialize(this.root); if (before !== undefined && before !== now) { this.undo.push(before); if (this.undo.length > 80) this.undo.shift(); this.redo = []; }
+    this.src = now; Notes.setBody(now); this.draw(); if (this.sel) this.reveal(this.sel);
+  },
+  restore(text) { const col = this.collapsedPaths(), sp = this.sel ? this.pathOf(this.sel) : []; this.root = this.parse(text, this.page); this.restoreCollapsed(col); this.sel = this.byPath(sp) || this.root; this.src = text; Notes.setBody(text); this.draw(); },
+  canDrop(n, target) { if (!n || !target || n === target || target === n._p) return false; for (let x = target; x; x = x._p) if (x === n) return false; return true; },
+  move(n, target) { const before = this.serialize(this.root); n._p.c.splice(n._p.c.indexOf(n), 1); target.c.push(n); target._col = false; this.sel = n; this.commit(before); },
+  act(a) {
+    const s = this.sel, ed = this.editable;
+    if (a === 'In') return this.zoom(1.2); if (a === 'Out') return this.zoom(1 / 1.2); if (a === 'Fit') return this.fit(); if (a === 'Png') return this.exportPng();
+    if (a === 'All') { this.layout(); const any = this._all.some(n => n._col); for (const n of this._all) n._col = any ? false : (n._depth >= 1 && n.c.length > 0); if (this.sel && !this.visible().includes(this.sel)) this.sel = this.root; this.draw(); return this.fit(); }
+    if (!ed) return;
+    if (a === 'Undo') { if (!this.undo.length) return; this.redo.push(this.serialize(this.root)); return this.restore(this.undo.pop()); }
+    if (a === 'Redo') { if (!this.redo.length) return; this.undo.push(this.serialize(this.root)); return this.restore(this.redo.pop()); }
+    if (!s) return;
+    if (a === 'Ren') return this.startEdit();
+    if (a === 'Add' || (a === 'Sib' && s._p)) { const before = this.serialize(this.root), n = { t: '', c: [] }; if (a === 'Add') { s.c.push(n); s._col = false; } else s._p.c.splice(s._p.c.indexOf(s) + 1, 0, n); this.sel = n; this.draw(); this.reveal(n); return this.startEdit(before); }
+    if (a === 'Del' && s._p) { const k = this.count(s); if (k && !confirm(`Xoá “${s.t}” cùng ${k} nhánh con của nó?`)) return; const before = this.serialize(this.root), p = s._p, i = p.c.indexOf(s); p.c.splice(i, 1); this.sel = p.c[Math.min(i, p.c.length - 1)] || p; return this.commit(before); }
+  },
+  startEdit(newBefore) { // newBefore: đang tạo ô mới (bỏ trống / Esc thì gỡ ô đó)
+    const n = this.sel; if (!n || !this.editable || !this.box) return; this.commitEdit(); const inp = document.createElement('input'); inp.id = 'ntMapEdit'; inp.value = n.t; inp.spellcheck = false; inp.placeholder = 'Nội dung của nhánh…'; this.box.appendChild(inp); this._edit = { n, inp, newBefore, before: newBefore !== undefined ? newBefore : this.serialize(this.root) }; this.placeEdit(); inp.focus(); inp.select();
+    inp.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter') { e.preventDefault(); this.commitEdit(); this.box.focus(); } else if (e.key === 'Escape') { e.preventDefault(); this.commitEdit(true); this.box.focus(); } else if (e.key === 'Tab') { e.preventDefault(); this.commitEdit(); this.box.focus(); if (this.sel && this.sel.t) this.act('Add'); } });
+    inp.addEventListener('blur', () => setTimeout(() => { if (this._edit && this._edit.inp === inp) this.commitEdit(); }, 0));
+    inp.addEventListener('mousedown', e => e.stopPropagation());
+  },
+  placeEdit() { const e = this._edit; if (!e || !this.box) return; const n = e.n, k = this.v.k, w = Math.max(150, n.w * k + 50); e.inp.style.left = Math.max(4, Math.min(this.box.clientWidth - w - 4, n.x * k + this.v.x + (n._d < 0 ? n.w * k - w : 0))) + 'px'; e.inp.style.top = (n.y * k + this.v.y + (n.h * k - 28) / 2) + 'px'; e.inp.style.width = w + 'px'; },
+  commitEdit(cancel) {
+    const e = this._edit; if (!e) return; this._edit = null; const v = e.inp.value.replace(/\s+/g, ' ').trim(); e.inp.remove(); const n = e.n;
+    if (e.newBefore !== undefined && (cancel || !v)) { const p = n._p; if (p) { p.c.splice(p.c.indexOf(n), 1); this.sel = p; } this.draw(); return; }
+    if (cancel || !v || v === n.t) { this.draw(); return; }
+    n.t = v.slice(0, 300); this.commit(e.before);
+  },
+  key(e) {
+    if (!this.root || this._edit) return; this._lastHit = null; const s = this.sel || this.root, mod = e.ctrlKey || e.metaKey, k = e.key; let used = true;
+    const sibs = n => (n._p ? (n._p._p ? n._p.c : n._p.c.filter(x => x._d === n._d)) : []);
+    if (mod && k.toLowerCase() === 'z') this.act(e.shiftKey ? 'Redo' : 'Undo'); else if (mod && k.toLowerCase() === 'y') this.act('Redo');
+    else if (k === 'Tab') this.act('Add'); else if (k === 'Enter') this.act(s._p ? 'Sib' : 'Add'); else if (k === 'F2') this.act('Ren'); else if (k === 'Delete' || k === 'Backspace') this.act('Del');
+    else if (k === ' ') { if (s._p && s.c.length) { s._col = !s._col; this.draw(); } }
+    else if (e.altKey && (k === 'ArrowUp' || k === 'ArrowDown') && this.editable && s._p) { const L = s._p.c, i = L.indexOf(s), j = i + (k === 'ArrowUp' ? -1 : 1); if (j >= 0 && j < L.length) { const before = this.serialize(this.root); L.splice(i, 1); L.splice(j, 0, s); this.commit(before); } }
+    else if (k === 'ArrowUp' || k === 'ArrowDown') { const L = sibs(s), i = L.indexOf(s), t = L[i + (k === 'ArrowUp' ? -1 : 1)]; if (t) { this.sel = t; this.draw(); this.reveal(t); } }
+    else if (k === 'ArrowLeft' || k === 'ArrowRight') { const dir = k === 'ArrowRight' ? 1 : -1; let t = null; if (!s._p) t = s.c.find(x => x._d === dir); else if (s._d === dir) { if (s._col) { s._col = false; this.draw(); } t = s.c[0]; } else t = s._p; if (t) { this.sel = t; this.draw(); this.reveal(t); } }
+    else if (k === '+' || k === '=') this.zoom(1.2); else if (k === '-') this.zoom(1 / 1.2); else if (k === '0') this.fit(); else used = false;
+    if (used) e.preventDefault();
+  },
+  exportPng() {
+    if (!this.root) return; this.layout(); const s = this.svg(true), img = new Image(), sc = 2;
+    img.onload = () => { try { const c = document.createElement('canvas'); c.width = s.w * sc; c.height = s.h * sc; const x = c.getContext('2d'); x.scale(sc, sc); x.drawImage(img, 0, 0); c.toBlob(b => { if (!b) { Notify.error('Ghi chú: không tạo được ảnh'); return; } const a = document.createElement('a'), u = URL.createObjectURL(b); a.href = u; a.download = (this.page || 'mindmap') + '.png'; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(u), 4000); this._lastPng = { w: c.width, h: c.height, bytes: b.size }; }, 'image/png'); } catch (er) { Notify.error('Ghi chú: không tạo được ảnh', er); } };
+    img.onerror = () => Notify.error('Ghi chú: không tạo được ảnh từ sơ đồ');
+    img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(s.text);
+  }
+};
+
+/* ═════════════════════════════════════════════════════════════════════════════════════
+   (v219) BẢNG trong Ghi chú — NotesTable. Bảng vẫn là văn bản markdown thường ("| a | b |", dòng thứ hai "|---|:--:|--:|" giữ cách căn từng cột),
+   nên đọc / sửa được trên github.com và đồng bộ như mọi trang. Mô-đun này chỉ gồm các hàm THUẦN (văn bản vào → văn bản ra) để tách / dựng / biến đổi bảng;
+   phần giao diện (thanh công cụ bảng, phím Tab / Enter, dán từ Excel) nằm trong Notes (tblDo, tblKey, tblPaste…).
+   Ô có chứa dấu | được ghi là \| . Không tính toán trên số (không cộng tổng): cách viết số 1.650 / 1,650 không đủ rõ để tính cho đúng.
+   ═════════════════════════════════════════════════════════════════════════════════════ */
+const NotesTable = {
+  SEP: /^\s*\|?\s*:?-{1,}:?\s*(\|\s*:?-{1,}:?\s*)*\|?\s*$/,
+  isRow(l) { return /^\s*\|/.test(l) && l.trim().length > 1; },
+  split(l) { /* một dòng → các ô (đã bỏ khoảng trắng hai đầu, \| → |) */
+    let t = String(l).trim(); if (t[0] === '|') t = t.slice(1); if (t.endsWith('|') && !t.endsWith('\\|')) t = t.slice(0, -1);
+    const out = []; let cur = ''; for (let i = 0; i < t.length; i++) { const ch = t[i]; if (ch === '\\' && t[i + 1] === '|') { cur += '|'; i++; } else if (ch === '|') { out.push(cur.trim()); cur = ''; } else cur += ch; } out.push(cur.trim()); return out;
+  },
+  esc(c) { return String(c === undefined || c === null ? '' : c).replace(/\r?\n/g, ' ').replace(/\|/g, '\\|').trim(); },
+  len(x) { return Array.from(x).length; },
+  alignOf(c) { const t = c.trim(), l = t[0] === ':', r = t[t.length - 1] === ':'; return l && r ? 'c' : r ? 'r' : l ? 'l' : ''; },
+  // tìm bảng chứa vị trí con trỏ. Trả { from, to, rows: [[ô]], align: [''|'l'|'c'|'r'], r, c } — rows[0] là hàng tiêu đề; r / c: ô đang đứng. Không phải bảng → null
+  find(text, pos) {
+    const L = String(text).split('\n'); let off = 0, li = 0; for (; li < L.length; li++) { if (pos <= off + L[li].length) break; off += L[li].length + 1; } if (li >= L.length) li = L.length - 1;
+    if (!this.isRow(L[li])) return null; let a = li, b = li; while (a > 0 && this.isRow(L[a - 1])) a--; while (b < L.length - 1 && this.isRow(L[b + 1])) b++;
+    if (b - a < 1 || !this.SEP.test(L[a + 1]) || !/-/.test(L[a + 1])) return null;
+    let from = 0; for (let i = 0; i < a; i++) from += L[i].length + 1; let to = from; for (let i = a; i <= b; i++) to += L[i].length + (i < b ? 1 : 0);
+    const rows = [this.split(L[a])]; for (let i = a + 2; i <= b; i++) rows.push(this.split(L[i])); const n = Math.max.apply(null, rows.map(r => r.length).concat(this.split(L[a + 1]).length));
+    const align = this.split(L[a + 1]).map(x => this.alignOf(x)); while (align.length < n) align.push(''); for (const r of rows) while (r.length < n) r.push('');
+    let r = li - a; r = r <= 1 ? 0 : r - 1; /* đứng ở dòng kẻ → coi như hàng tiêu đề */
+    const ln = L[li], col = pos - off; let c = -1, esc = false; for (let i = 0; i < Math.min(col, ln.length); i++) { const ch = ln[i]; if (ch === '\\' && ln[i + 1] === '|') { i++; continue; } if (ch === '|') c++; } void esc; c = Math.max(0, Math.min(n - 1, c));
+    return { from, to, rows, align, r, c, n };
+  },
+  // dựng lại văn bản của bảng, các cột thẳng hàng. Trả { text, cell: (r, c) => [từ, tới] vị trí nội dung ô tính từ đầu text }
+  build(T) {
+    const n = T.align.length, W = []; for (let c = 0; c < n; c++) W[c] = Math.max(3, Math.max.apply(null, T.rows.map(r => this.len(this.esc(r[c])))));
+    const pad = (x, w, al) => { const k = w - this.len(x); if (k <= 0) return x; if (al === 'r') return ' '.repeat(k) + x; if (al === 'c') { const a = Math.floor(k / 2); return ' '.repeat(a) + x + ' '.repeat(k - a); } return x + ' '.repeat(k); };
+    const line = r => '| ' + r.map((x, c) => pad(this.esc(x), W[c], T.align[c])).join(' | ') + ' |';
+    const sep = '| ' + T.align.map((al, c) => (al === 'l' || al === 'c' ? ':' : '-') + '-'.repeat(W[c] - 2) + (al === 'r' || al === 'c' ? ':' : '-')).join(' | ') + ' |';
+    const lines = [line(T.rows[0]), sep].concat(T.rows.slice(1).map(line)), text = lines.join('\n');
+    const cell = (r, c) => { r = Math.max(0, Math.min(T.rows.length - 1, r)); c = Math.max(0, Math.min(n - 1, c)); let o = 0; const li = r === 0 ? 0 : r + 1; for (let i = 0; i < li; i++) o += lines[i].length + 1; o += 2; for (let k = 0; k < c; k++) o += W[k] + 3;
+      const raw = this.esc(T.rows[r][c]), k = W[c] - this.len(raw), lead = T.align[c] === 'r' ? k : T.align[c] === 'c' ? Math.floor(k / 2) : 0; return [o + Math.max(0, lead), o + Math.max(0, lead) + raw.length]; };
+    return { text, cell };
+  },
+  make(cols, rows) { cols = Math.max(1, Math.min(20, cols | 0)); rows = Math.max(1, Math.min(100, rows | 0)); const R = [Array.from({ length: cols }, (x, i) => 'Cột ' + (i + 1))]; for (let i = 0; i < rows; i++) R.push(Array(cols).fill('')); return { rows: R, align: Array(cols).fill(''), r: 0, c: 0, n: cols }; },
+  num(x) { /* để SẮP XẾP: đọc số theo kiểu 1234.5 trước, rồi kiểu 1.234,5; không đọc được → NaN */
+    const t = String(x).replace(/[\s%$₫]|USDT?$/gi, '').replace(/^[+]/, '').replace(/−/g, '-'); if (t === '') return NaN; if (/^-?\d+(\.\d+)?$/.test(t)) return +t; if (/^-?\d{1,3}(,\d{3})+(\.\d+)?$/.test(t)) return +t.replace(/,/g, ''); if (/^-?\d{1,3}(\.\d{3})+(,\d+)?$/.test(t) || /^-?\d+,\d+$/.test(t)) return +t.replace(/\./g, '').replace(',', '.'); return NaN; },
+  // các phép biến đổi: sửa T tại chỗ, trả true nếu có đổi
+  op(T, k) {
+    const R = T.rows, n = T.align.length, r = T.r, c = T.c, blank = () => Array(T.align.length).fill('');
+    const swapCol = (a, b) => { for (const row of R) { const x = row[a]; row[a] = row[b]; row[b] = x; } const y = T.align[a]; T.align[a] = T.align[b]; T.align[b] = y; };
+    if (k === 'rowBelow') { R.splice(r + 1, 0, blank()); T.r = r + 1; return true; }
+    if (k === 'rowAbove') { if (r === 0) { R.splice(1, 0, blank()); T.r = 1; } else { R.splice(r, 0, blank()); } return true; }
+    if (k === 'colRight' || k === 'colLeft') { const at = k === 'colRight' ? c + 1 : c; for (const row of R) row.splice(at, 0, ''); T.align.splice(at, 0, ''); R[0][at] = 'Cột ' + (n + 1); T.c = at; T.n = n + 1; return true; }
+    if (k === 'delRow') { if (r === 0 || R.length <= 2) return false; R.splice(r, 1); T.r = Math.min(r, R.length - 1); return true; }
+    if (k === 'delCol') { if (n <= 1) return false; for (const row of R) row.splice(c, 1); T.align.splice(c, 1); T.c = Math.min(c, n - 2); T.n = n - 1; return true; }
+    if (k === 'rowUp') { if (r <= 1) return false; const x = R[r]; R[r] = R[r - 1]; R[r - 1] = x; T.r = r - 1; return true; }
+    if (k === 'rowDown') { if (r === 0 || r >= R.length - 1) return false; const x = R[r]; R[r] = R[r + 1]; R[r + 1] = x; T.r = r + 1; return true; }
+    if (k === 'colMoveLeft') { if (c <= 0) return false; swapCol(c, c - 1); T.c = c - 1; return true; }
+    if (k === 'colMoveRight') { if (c >= n - 1) return false; swapCol(c, c + 1); T.c = c + 1; return true; }
+    if (k === 'alignL' || k === 'alignC' || k === 'alignR') { const v = k === 'alignL' ? 'l' : k === 'alignC' ? 'c' : 'r'; T.align[c] = T.align[c] === v ? '' : v; return true; }
+    if (k === 'sortAsc' || k === 'sortDesc') { const body = R.slice(1), dir = k === 'sortAsc' ? 1 : -1, filled = body.filter(x => String(x[c]).trim() !== ''), allNum = filled.length > 0 && filled.every(x => !isNaN(this.num(x[c])));
+      const cmp = (a, b) => { const ea = String(a[c]).trim() === '', eb = String(b[c]).trim() === ''; if (ea || eb) return ea === eb ? 0 : ea ? 1 : -1; /* ô trống luôn xuống cuối */ return dir * (allNum ? this.num(a[c]) - this.num(b[c]) : String(a[c]).localeCompare(String(b[c]), 'vi', { numeric: true, sensitivity: 'base' })); };
+      const cur = R[r], sorted = body.map((x, i) => [x, i]).sort((a, b) => cmp(a[0], b[0]) || a[1] - b[1]).map(x => x[0]); R.length = 1; for (const x of sorted) R.push(x); if (r > 0) T.r = R.indexOf(cur); return true; }
+    if (k === 'fmt') return true;
+    return false;
+  },
+  // chữ chép từ Excel / Google Sheets (các ô cách nhau bằng Tab) → lưới; không phải dạng đó → null
+  fromTsv(text) {
+    let t = String(text).replace(/\r\n?/g, '\n'); if (!/\t/.test(t)) return null; if (/"[^"\t]*\n[^"]*"/.test(t)) return null; /* ô có xuống dòng bên trong: để dán kiểu thường */
+    t = t.replace(/\n+$/, ''); const rows = t.split('\n').map(l => l.split('\t').map(x => x.replace(/^"(.*)"$/, '$1').replace(/""/g, '"').trim())); const n = Math.max.apply(null, rows.map(r => r.length)); if (n < 2 || n > 40 || rows.length > 500) return null;
+    for (const r of rows) while (r.length < n) r.push(''); return rows;
+  },
+  toTsv(T) { return T.rows.map(r => r.map(x => String(x).replace(/[\t\n]/g, ' ')).join('\t')).join('\n'); }
+};
+
+/* @@GHI-CHU:KET-THUC */
+
+/* ── TỰ NẠP BẢN MỚI (chỉ khi mở bằng địa chỉ web; mở bằng file thì không có gì để hỏi) ──
+   Mỗi 5 phút và mỗi lần quay lại trang: hỏi ban.txt nằm cạnh trang. Có số bản lớn hơn → CHỜ LÚC RẢNH rồi tự nạp lại:
+   rảnh = không đang gọi GitHub, 20 giây không gõ / chạm, không mở hộp nào. Chưa rảnh thì hiện nút "Bản mới" để bấm nạp ngay.
+   Chữ đang gõ không bao giờ mất: mọi phím đã nằm trong trình duyệt trước khi nạp lại. Nạp rồi mà vẫn bản cũ (máy chủ chưa kịp đổi) → không nạp lặp, 10 phút sau thử lại. */
+const CapNhatTrang = {
+  moi: 0, cham: Date.now(), KY: 300000, _t: null,
+  web() { return location.protocol === 'https:' || location.protocol === 'http:'; },
+  async kiem() {
+    if (!this.web()) return false;
+    try { const r = await fetch('ban.txt?t=' + Date.now(), { cache: 'no-store' }); if (!r.ok) return false; const n = parseInt((await r.text()).trim(), 10); if (n > (+GHI_CHU_BAN || 0)) { this.moi = n; this.thu(); return true; } } catch (e) { /* mất mạng: lần sau */ }
+    return false;
+  },
+  ranh() {
+    let ban = false; try { ban = Notes._busy > 0; } catch (e) { ban = true; } /* đang gọi GitHub thì chờ. Trang chưa lên GitHub (mất mạng / chưa có chìa khoá) KHÔNG cản: chữ đã nằm trong trình duyệt, nạp lại vẫn còn */
+    const cfg = document.getElementById('ntCfg');
+    return !ban && Date.now() - this.cham > 20000 && !(typeof NotesMap !== 'undefined' && NotesMap._edit) && !document.querySelector('.nt-menu') && !(cfg && cfg.style.display === 'block');
+  },
+  daThu() { try { const x = JSON.parse(sessionStorage.getItem('gc_nap') || 'null'); return !!(x && x.n === this.moi && Date.now() - x.at < 600000); } catch (e) { return false; } },
+  nap() { try { Notes.flush(); } catch (e) { /* bỏ qua */ } try { sessionStorage.setItem('gc_nap', JSON.stringify({ n: this.moi, at: Date.now() })); } catch (e) { /* bỏ qua */ } location.replace(location.pathname + '?v=' + this.moi); },
+  thu() {
+    if (!this.moi) return; const b = document.getElementById('gcMoi');
+    if (b) { b.style.display = 'inline-block'; b.textContent = 'Bản mới v' + this.moi + ' — bấm để nạp'; }
+    if (!this.daThu() && this.ranh()) this.nap();
+  },
+  khoiDong() {
+    const h = document.getElementById('gcVer'); if (h) h.insertAdjacentHTML('afterend', '<button class="btn btn-ghost" id="gcMoi" title="Có bản mới của app ghi chú. Trang sẽ tự nạp khi bạn ngừng gõ; bấm để nạp ngay. Nội dung đang gõ không mất."></button>');
+    const b = document.getElementById('gcMoi'); if (b) b.onclick = () => this.nap();
+    for (const ev of ['keydown', 'pointerdown', 'input', 'touchstart']) document.addEventListener(ev, () => { this.cham = Date.now(); }, true);
+    try { const x = JSON.parse(sessionStorage.getItem('gc_nap') || 'null'); if (x && x.n <= (+GHI_CHU_BAN || 0)) { sessionStorage.removeItem('gc_nap'); Notify.toast('Đã nạp bản mới của app ghi chú: v' + GHI_CHU_BAN); } } catch (e) { /* bỏ qua */ }
+    if (!this.web()) return;
+    setTimeout(() => this.kiem(), 4000); this._t = setInterval(() => { if (this.moi) this.thu(); else if (!document.hidden) this.kiem(); }, 15000); this._n = 0;
+    const goc = this.kiem.bind(this); this.kiem = async () => { if (Date.now() - (this._luc || 0) < this.KY && this._luc) return false; this._luc = Date.now(); return goc(); }; /* hỏi ban.txt tối đa một lần mỗi 5 phút */
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) { if (this.moi) this.thu(); else { this._luc = 0; this.kiem(); } } });
+  }
+};
+
+/* ── khởi động ── */
+(function () {
+  try { Notes.wire(); } catch (e) { document.body.insertAdjacentHTML('beforeend', '<div style="padding:24px;color:#f6465d">Không mở được ghi chú: ' + Utils.escapeHtml(e && e.message || e) + '</div>'); return; }
+  try { const h = document.querySelector('#ntHead b'); if (h) h.insertAdjacentHTML('afterend', '<span id="gcVer" title="App ghi chú riêng — cùng mã với mục Ghi chú của Futures Terminal bản này">v' + GHI_CHU_BAN + '</span>'); } catch (e) { /* bỏ qua */ }
+  try { CapNhatTrang.khoiDong(); } catch (e) { /* bỏ qua */ }
+  /* chỉ khi mở qua https (địa chỉ web): nhớ app để mở được cả lúc mất mạng. Mở bằng file thì bỏ qua. */
+  if (location.protocol === 'https:' && 'serviceWorker' in navigator) { try { navigator.serviceWorker.register('sw.js').catch(function () {}); } catch (e) { /* bỏ qua */ } }
+})();
+</script>
+</body>
+</html>
